@@ -81,6 +81,8 @@ struct Raw {
     until: UntilName,
     timeout_ms: Option<u64>,
     idle_ms: Option<u64>,
+    #[serde(default)]
+    change_first: bool,
     since: Option<Since>,
     region: Option<Region>,
     #[serde(default)]
@@ -93,6 +95,7 @@ struct Raw {
 #[derive(Debug, Clone)]
 pub struct Request {
     until: Until,
+    change_first: bool,
     timeout: Duration,
     since: Since,
     region: Option<Region>,
@@ -114,11 +117,16 @@ impl Request {
                 if raw.idle_ms.is_some() {
                     bail!(bad("idle_ms is only for until \"idle\""));
                 }
+                if raw.change_first {
+                    bail!(bad("change_first is only for until \"idle\""));
+                }
                 Until::Change
             }
             UntilName::Idle => {
-                if raw.since.is_some() {
-                    bail!(bad("since is only for until \"change\""));
+                if raw.since.is_some() && !raw.change_first {
+                    bail!(bad(
+                        "since is only for until \"change\" or with change_first"
+                    ));
                 }
                 let idle_ms = raw.idle_ms.unwrap_or(DEFAULT_IDLE_MS);
                 if idle_ms < MIN_IDLE_MS || idle_ms >= timeout_ms {
@@ -144,6 +152,7 @@ impl Request {
         }
         Ok(Self {
             until,
+            change_first: raw.change_first,
             timeout: Duration::from_millis(timeout_ms),
             since: raw.since.unwrap_or(Since::Screenshot),
             region: raw.region,
@@ -198,12 +207,18 @@ fn sleep_until(t: Instant) {
 /// Wait as `req` says. Blocks; call from `spawn_blocking`.
 pub fn run(agent: &dyn Agent, seen: &Seen, req: &Request) -> Result<Answer> {
     let start = Instant::now();
-    let reference = match (req.until, req.since) {
-        (Until::Change, Since::Screenshot) => seen.get(),
+    // A change counts from the last screenshot unless since is "now".
+    let reference = match (req.until, req.change_first, req.since) {
+        (Until::Change, _, Since::Screenshot) | (Until::Idle(_), true, Since::Screenshot) => {
+            seen.get()
+        }
         _ => None,
     };
     let mut watch = agent.watch()?;
     let mut waiter = Waiter::new(req.until, req.region, reference, start, req.timeout);
+    if req.change_first {
+        waiter = waiter.change_first();
+    }
     let mut latest: Option<Picture> = None;
     let mut last_read: Option<Instant> = None;
     let outcome = loop {
@@ -353,6 +368,7 @@ pub mod tests {
         assert_eq!(r.until, Until::Idle(Duration::from_millis(1000)));
         assert_eq!(r.timeout, Duration::from_millis(10_000));
         assert!(r.screenshot.is_none() && r.region.is_none());
+        assert!(!r.change_first, "idle keeps its default");
         let r = req(json!({"until": "change"}));
         assert_eq!((r.until, r.since), (Until::Change, Since::Screenshot));
     }
@@ -462,6 +478,80 @@ pub mod tests {
         )
         .unwrap();
         assert!(a.timed_out && a.changed);
+    }
+
+    #[test]
+    fn change_first_options() {
+        let r = req(json!({"until": "idle", "change_first": true, "since": "now"}));
+        assert!(r.change_first);
+        assert_eq!(r.since, Since::Now);
+        assert!(
+            parse_err(json!({"until": "change", "change_first": true})).contains("change_first")
+        );
+        assert!(parse_err(json!({"until": "idle", "since": "now"})).contains("change_first"));
+    }
+
+    #[test]
+    fn idle_returns_on_a_still_screen_by_default() {
+        // What a wait right after launching an app saw: the old screen,
+        // still for idle_ms, before the new window was drawn.
+        let agent = ScriptAgent::new(vec![(0, gray(200)), (600, gray(40))]);
+        let a = run(
+            &agent,
+            &Seen::new(),
+            &req(json!({"until": "idle", "idle_ms": 300, "timeout_ms": 3000})),
+        )
+        .unwrap();
+        assert!(!a.timed_out && !a.changed);
+        assert!(a.elapsed_ms < 600, "{}", a.elapsed_ms);
+    }
+
+    #[test]
+    fn change_first_waits_for_the_new_window_then_settles() {
+        let seen = Seen::new();
+        seen.remember(&Thumb::from_rgb(&gray(200).rgb, W, H));
+        let agent = ScriptAgent::new(vec![(0, gray(200)), (600, gray(40)), (700, gray(120))]);
+        let a = run(
+            &agent,
+            &seen,
+            &req(
+                json!({"until": "idle", "idle_ms": 300, "timeout_ms": 3000, "change_first": true}),
+            ),
+        )
+        .unwrap();
+        assert!(!a.timed_out && a.changed);
+        assert!((1000..1500).contains(&a.elapsed_ms), "{}", a.elapsed_ms);
+    }
+
+    #[test]
+    fn change_first_compares_with_the_last_screenshot() {
+        // The window was drawn between the screenshot and the wait.
+        let seen = Seen::new();
+        seen.remember(&Thumb::from_rgb(&gray(200).rgb, W, H));
+        let agent = ScriptAgent::new(vec![(0, gray(40))]);
+        let a = run(
+            &agent,
+            &seen,
+            &req(
+                json!({"until": "idle", "idle_ms": 300, "timeout_ms": 3000, "change_first": true}),
+            ),
+        )
+        .unwrap();
+        assert!(!a.timed_out && a.changed);
+        assert!(a.elapsed_ms < 1000, "{}", a.elapsed_ms);
+    }
+
+    #[test]
+    fn change_first_times_out_without_a_change() {
+        let agent = ScriptAgent::new(vec![(0, gray(200))]);
+        let a = run(
+            &agent,
+            &Seen::new(),
+            &req(json!({"until": "idle", "idle_ms": 100, "timeout_ms": 500, "change_first": true})),
+        )
+        .unwrap();
+        assert!(a.timed_out && !a.changed);
+        assert!(a.elapsed_ms >= 500, "{}", a.elapsed_ms);
     }
 
     #[test]

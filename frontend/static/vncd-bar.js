@@ -220,7 +220,10 @@ body.vncd_bar_on #vncFrame { top: var(--vncd-bar-h); height: calc(100% - var(--v
   function togglePop(name, b) {
     const w = frameWindow();
     if (!w || typeof w.vncdTogglePop !== 'function') return;
-    const open = w.vncdTogglePop(name);
+    // The popover opens under this button: its place in the frame's pixels.
+    const r = b.getBoundingClientRect();
+    const f = document.getElementById('vncFrame').getBoundingClientRect();
+    const open = w.vncdTogglePop(name, { left: r.left - f.left, right: r.right - f.left });
     bar.querySelectorAll('.vncd_bar_b').forEach((x) => x.classList.remove('vncd_on'));
     b.classList.toggle('vncd_on', open);
   }

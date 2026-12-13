@@ -106,6 +106,9 @@ const css = `
 #vncd_dock .vncd_dock_dot.vncd_agent { background: #e95420; animation: vncd_agent_pulse 1.2s ease-in-out infinite; }
 #vncd_dock_wrap.vncd_bar_mode #vncd_dock, #vncd_dock_wrap.vncd_bar_mode #vncd_dock_handle {
   display: none !important; }
+/* Under the top bar each popover is placed under the bar's own button. */
+#vncd_dock_wrap.vncd_bar_mode { left: 0; right: 0; transform: none; }
+#vncd_dock_wrap.vncd_bar_mode .vncd_dock_pop { position: absolute; top: 0; margin-top: 6px; }
 #vncd_dock .vncd_dock_dot.vncd_paused { background: #f5b942; box-shadow: 0 0 0 3px rgba(245, 185, 66, 0.2); }
 @keyframes vncd_agent_pulse { 0%, 100% { box-shadow: 0 0 0 2px rgba(233, 84, 32, 0.35); }
   50% { box-shadow: 0 0 0 5px rgba(233, 84, 32, 0.1); } }
@@ -287,6 +290,9 @@ function readPinned() {
 let pinned = readPinned();
 
 let openPop = null;
+// In bar mode, where the bar's button for the open popover is, in this
+// page's pixels: {left, right}.
+let popAnchor = null;
 
 // ---------------------------------------------------------------------------
 // Show and hide
@@ -374,9 +380,10 @@ function closePops() {
   wrap.querySelectorAll('.vncd_dock_pop').forEach((p) => { p.hidden = true; });
   dock.querySelectorAll('[data-action^="pop:"]').forEach((b) => b.classList.remove('vncd_on'));
   openPop = null;
+  popAnchor = null;
 }
 
-function togglePop(name) {
+function togglePop(name, anchor) {
   const was = openPop === name;
   closePops();
   if (was) {
@@ -384,6 +391,7 @@ function togglePop(name) {
     return;
   }
   openPop = name;
+  popAnchor = anchor || null;
   show();
   control('pop:' + name).classList.add('vncd_on');
   $('vncd_dock_pop_' + name).hidden = false;
@@ -393,7 +401,24 @@ function togglePop(name) {
   }
   if (name === 'activity') startActivity();
   sync();
+  placePop();
 }
+
+// Under the top bar: left-aligned with the bar's button, or right-aligned
+// with it when the popover would not fit to its right, and always inside
+// the page. The dock's popovers keep their place under the dock.
+const POP_MARGIN = 6;
+function placePop() {
+  if (!BAR || !openPop || !popAnchor) return;
+  const pop = $('vncd_dock_pop_' + openPop);
+  const w = pop.offsetWidth;
+  const max = window.innerWidth - w - POP_MARGIN;
+  let left = popAnchor.left;
+  if (left > max) left = popAnchor.right - w;
+  left = Math.max(POP_MARGIN, Math.min(left, max));
+  pop.style.left = `${Math.round(left)}px`;
+}
+window.addEventListener('resize', placePop);
 
 // ---------------------------------------------------------------------------
 // Activity: the action log of /api/actions, newest first
@@ -874,6 +899,7 @@ function sync() {
   });
 
   if (openPop === 'settings') syncSettings();
+  placePop();
   syncAgent();
 }
 
@@ -906,9 +932,10 @@ if (pinned) show();
 else scheduleHide();
 
 // The top bar in the outer page opens the dock's popovers: Activity,
-// Clipboard, Extra keys and Settings. Returns whether the popover is open now.
-window.vncdTogglePop = (name) => {
-  togglePop(name);
+// Clipboard, Extra keys and Settings, each under the bar's button, given as
+// anchor {left, right} in this page's pixels. Returns whether the popover is open now.
+window.vncdTogglePop = (name, anchor) => {
+  togglePop(name, anchor);
   return openPop === name;
 };
 window.vncdOpenPop = () => openPop;

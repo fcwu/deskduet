@@ -25,3 +25,9 @@
 - [x] 4.4 `exec`, `write_file`, `clipboard_set` set `agentAction` without their content; test
 - [x] 4.5 README: the bar items, any key including a lone modifier takes over, All is `RECORD=all`
 - [x] 4.6 Tests as root and uid 1000; xfce4 check of the bar items, the pointer, the panel and the lightbox
+
+## 5. Second walkthrough fixes
+
+- [x] 5.1 Bar popovers under their own buttons, kept inside the page; dock popovers unchanged
+- [x] 5.2 `wait` `until` `idle` with `change_first`: tests in `wait.rs`; MCP `wait` and `exec` descriptions; README
+- [x] 5.3 Tests as root and uid 1000; xfce4 check of the keys and settings popovers, and of `exec` `xdg-open` followed by `wait` with `change_first`

@@ -83,7 +83,7 @@ In `MODE=agent`, while the state is `agent`, the person's first trusted button p
 - **THEN** `/api/state` reports `recording` true until the window closes, and false after
 
 ### Requirement: Top bar
-The web client SHALL show a top bar above the desktop when the page URL has a `bar` parameter, or else when `data.config.topBar` is set; the URL SHALL win. The value SHALL list item names separated by commas: `control` (who is in control, with "Take over" or "Hand back"; only in `MODE=agent`, dropped in `MODE=person`), `recording` (a dot lit while `recording` is true), `activity` (the last agent action and a button that opens the Activity panel), `keys` (the dock's extra keys: Ctrl, Alt, Win, Tab, Esc, Ctrl+Alt+Del), `clipboard`, `resize` (fit the desktop to the window, shown only where noVNC offers it), `fullscreen`, `settings` (the dock's settings: scaling, quality, view only) and `logout` (only with a web password). The bar SHALL show exactly the chosen items. `all` SHALL show every item that applies, unknown names SHALL be ignored, and `none` SHALL show neither bar nor dock. Every item SHALL have a tooltip saying what it shows or does. While a bar or `none` is chosen the dock SHALL NOT show; the agent pointer overlay and taking over SHALL still work. With no bar chosen the dock SHALL show as before. The desktop SHALL fit in the space below the bar. Inside an `<iframe>` the bar SHALL be compact.
+The web client SHALL show a top bar above the desktop when the page URL has a `bar` parameter, or else when `data.config.topBar` is set; the URL SHALL win. The value SHALL list item names separated by commas: `control` (who is in control, with "Take over" or "Hand back"; only in `MODE=agent`, dropped in `MODE=person`), `recording` (a dot lit while `recording` is true), `activity` (the last agent action and a button that opens the Activity panel), `keys` (the dock's extra keys: Ctrl, Alt, Win, Tab, Esc, Ctrl+Alt+Del), `clipboard`, `resize` (fit the desktop to the window, shown only where noVNC offers it), `fullscreen`, `settings` (the dock's settings: scaling, quality, view only) and `logout` (only with a web password). The bar SHALL show exactly the chosen items. `all` SHALL show every item that applies, unknown names SHALL be ignored, and `none` SHALL show neither bar nor dock. Every item SHALL have a tooltip saying what it shows or does. While a bar or `none` is chosen the dock SHALL NOT show; the agent pointer overlay and taking over SHALL still work. With no bar chosen the dock SHALL show as before. The desktop SHALL fit in the space below the bar. A popover the bar opens SHALL show right under the bar's button that opened it, kept inside the page; popovers opened from the dock SHALL keep their place. Inside an `<iframe>` the bar SHALL be compact.
 
 #### Scenario: Agent mode default
 - **WHEN** vncd runs with `MODE=agent` and the page is opened without `bar`
@@ -100,6 +100,14 @@ The web client SHALL show a top bar above the desktop when the page URL has a `b
 #### Scenario: Dock functions from the bar
 - **WHEN** the page is opened with `?bar=all` and the person clicks `keys`, then `settings`
 - **THEN** the dock's Extra keys popover opens, then its Settings popover, while the dock itself stays hidden
+
+#### Scenario: Popover under its button
+- **WHEN** the bar shows `keys`, `clipboard`, `activity` and `settings` and the person clicks one of them
+- **THEN** its popover opens right under that button, left-aligned with it, or right-aligned with it when it would not fit to the button's right, and wholly inside the page
+
+#### Scenario: Dock popovers unchanged
+- **WHEN** no bar is chosen and the person opens a popover from the dock
+- **THEN** it opens under the dock as before
 
 #### Scenario: A bar without control
 - **WHEN** vncd runs with `MODE=agent`, the page is opened with `?bar=activity`, and the person clicks on the desktop
@@ -168,6 +176,25 @@ The Activity panel SHALL label its recording choices Off, Agent and All, where A
 #### Scenario: Picture in the page
 - **WHEN** the person clicks a record's picture
 - **THEN** the picture shows full size over the desktop, the desktop page stays loaded, and Escape closes it
+
+### Requirement: Waiting for a new window to settle
+`wait` over MCP and `POST /api/wait` SHALL accept `change_first` (boolean, default `false`) with `until` `idle`. With it, the idle time SHALL only start counting once the screen has changed from the reference, which is the agent's last screenshot, or the screen when the call starts with `since` `now` or when there was no screenshot; `timeout_ms` SHALL still apply, and a wait that saw no change SHALL answer `timed_out` true and `changed` false. Without it `until` `idle` SHALL behave as before, returning on a screen that stays still for `idle_ms`. `change_first` with `until` `change` SHALL be refused with 400, and `since` with `until` `idle` SHALL be accepted only with `change_first`. The descriptions of the MCP `wait` and `exec` tools SHALL tell agents to wait with `until` `idle` and `change_first` after launching an app or opening a page.
+
+#### Scenario: A browser opened by exec
+- **WHEN** an agent calls `exec` with `xdg-open https://example.com` and right after it `wait` with `until` `idle` and `change_first` true
+- **THEN** the wait returns only after the browser window was drawn and stayed still for `idle_ms`, with `changed` true
+
+#### Scenario: Default idle unchanged
+- **WHEN** the screen stays still and an agent waits with `until` `idle` and no `change_first`
+- **THEN** the wait returns after `idle_ms` with `changed` false
+
+#### Scenario: No change comes
+- **WHEN** an agent waits with `until` `idle`, `change_first` true and `timeout_ms` 2000 and the screen never changes
+- **THEN** the wait returns after 2000 ms with `timed_out` true and `changed` false
+
+#### Scenario: Wrong use
+- **WHEN** an agent waits with `until` `change` and `change_first` true
+- **THEN** the request is refused as a bad request
 
 ## REMOVED Requirements
 

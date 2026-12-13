@@ -126,12 +126,13 @@ fn tool_list() -> Value {
         },
         {
             "name": "wait",
-            "description": "Wait for the screen instead of taking screenshots in a loop. until \"change\" returns as soon as the screen differs from the last screenshot (or, with since \"now\" or without a screenshot, from the screen when the call starts); until \"idle\" returns once the screen has not changed for idle_ms, e.g. after a page load. A blinking cursor or a clock does not count as a change. region watches part of the screen in screen pixels. The result says timed_out and changed; it holds a screenshot only with screenshot: true.",
+            "description": "Wait for the screen instead of taking screenshots in a loop. until \"change\" returns as soon as the screen differs from the last screenshot (or, with since \"now\" or without a screenshot, from the screen when the call starts); until \"idle\" returns once the screen has not changed for idle_ms, e.g. after a page load. After launching an app or opening a page, which may take a moment to start drawing, use until \"idle\" with change_first: true, so the wait does not return on the old screen before the new window shows. A blinking cursor or a clock does not count as a change. region watches part of the screen in screen pixels. The result says timed_out and changed; it holds a screenshot only with screenshot: true.",
             "inputSchema": {"type": "object", "properties": {
                 "until": {"type": "string", "enum": ["change", "idle"]},
                 "timeout_ms": {"type": "integer", "minimum": 1, "maximum": wait::MAX_TIMEOUT_MS, "default": wait::DEFAULT_TIMEOUT_MS},
                 "idle_ms": {"type": "integer", "minimum": wait::MIN_IDLE_MS, "default": wait::DEFAULT_IDLE_MS, "description": "For until idle: quiet time, below timeout_ms"},
-                "since": {"type": "string", "enum": ["screenshot", "now"], "default": "screenshot", "description": "For until change: what the screen is compared with"},
+                "change_first": {"type": "boolean", "default": false, "description": "For until idle: first wait for the screen to change, then for it to settle; timeout_ms still applies"},
+                "since": {"type": "string", "enum": ["screenshot", "now"], "default": "screenshot", "description": "For until change, or idle with change_first: what the screen is compared with"},
                 "region": {"type": "object", "properties": {
                     "x": {"type": "integer", "minimum": 0},
                     "y": {"type": "integer", "minimum": 0},
@@ -146,7 +147,7 @@ fn tool_list() -> Value {
         },
         {
             "name": "exec",
-            "description": format!("Run a shell command with sh -c as the desktop user, in their home, with the desktop's display, runtime directory and session bus. Returns the exit code, stdout and stderr, each cut after {} KiB. On timeout the command's process group is killed. Output of programs left running in the background is not waited for; start GUI programs with `prog >/dev/null 2>&1 &`.", exec::MAX_OUTPUT / 1024),
+            "description": format!("Run a shell command with sh -c as the desktop user, in their home, with the desktop's display, runtime directory and session bus. Returns the exit code, stdout and stderr, each cut after {} KiB. On timeout the command's process group is killed. Output of programs left running in the background is not waited for; start GUI programs with `prog >/dev/null 2>&1 &`, then call wait with until \"idle\" and change_first: true to see their window.", exec::MAX_OUTPUT / 1024),
             "inputSchema": {"type": "object", "properties": {
                 "command": {"type": "string"},
                 "timeout_ms": {"type": "integer", "minimum": 1, "maximum": exec::MAX_TIMEOUT.as_millis() as u64, "default": exec::DEFAULT_TIMEOUT.as_millis() as u64},

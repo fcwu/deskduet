@@ -168,6 +168,8 @@ pub struct Waiter {
     reference: Option<Thumb>,
     last_change: Instant,
     changed: bool,
+    /// For `Idle`: the quiet time counts only after a first change.
+    change_first: bool,
 }
 
 impl Waiter {
@@ -188,14 +190,31 @@ impl Waiter {
             reference,
             last_change: start,
             changed: false,
+            change_first: false,
         }
+    }
+
+    /// For `Idle`: wait for the screen to change before the quiet time
+    /// counts, so a wait right after launching something does not return
+    /// before the new window is drawn. The timeout still applies.
+    pub fn change_first(mut self) -> Self {
+        self.change_first = true;
+        self
+    }
+
+    /// The quiet time has started: no first change is needed, or it came.
+    fn quiet_counts(&self) -> bool {
+        !self.change_first || self.changed
     }
 
     /// When to call [`Waiter::tick`] if no picture came.
     pub fn deadline(&self) -> Instant {
         match self.until {
             Until::Change => self.timeout_at,
-            Until::Idle(idle) => (self.last_change + idle).min(self.timeout_at),
+            Until::Idle(idle) if self.quiet_counts() => {
+                (self.last_change + idle).min(self.timeout_at)
+            }
+            Until::Idle(_) => self.timeout_at,
         }
     }
 
@@ -217,6 +236,7 @@ impl Waiter {
 
     pub fn tick(&mut self, now: Instant) -> Option<Outcome> {
         if let Until::Idle(idle) = self.until
+            && self.quiet_counts()
             && now >= self.last_change + idle
         {
             return Some(self.outcome(false, now));
