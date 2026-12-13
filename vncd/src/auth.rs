@@ -58,15 +58,39 @@ pub struct Auth {
     password: Vec<u8>,
     sessions: Mutex<HashMap<String, Session>>,
     failures: Mutex<HashMap<IpAddr, VecDeque<Instant>>>,
+    /// `COOKIE_NAME`, used instead of the name from the port.
+    cookie_name: Option<String>,
 }
 
 impl Auth {
+    #[cfg(test)]
     pub fn new(password: &str) -> Arc<Self> {
+        Self::with_cookie_name(password, None)
+    }
+
+    pub fn with_cookie_name(password: &str, cookie_name: Option<String>) -> Arc<Self> {
         Arc::new(Self {
             password: password.as_bytes().to_vec(),
             sessions: Mutex::default(),
             failures: Mutex::default(),
+            cookie_name,
         })
+    }
+
+    /// The session cookie's name for a request with this `Host` header.
+    /// Browsers share cookies between the ports of a host name, so each
+    /// port gets its own name, or `COOKIE_NAME` when set.
+    pub fn cookie_name(&self, host: Option<&str>) -> String {
+        if let Some(n) = &self.cookie_name {
+            return n.clone();
+        }
+        let port = host
+            .and_then(|h| h.parse::<axum::http::uri::Authority>().ok())
+            .and_then(|a| a.port_u16());
+        match port {
+            Some(p) => format!("{SESSION_COOKIE}_{p}"),
+            None => SESSION_COOKIE.into(),
+        }
     }
 
     fn matches(&self, guess: &[u8]) -> bool {
@@ -164,13 +188,21 @@ impl Auth {
     }
 }
 
-/// The value of the session cookie in a `Cookie` header.
-pub fn session_cookie(header: &str) -> Option<&str> {
+/// The values of every cookie called `name` in a `Cookie` header; a
+/// browser sends one per matching path.
+pub fn session_cookies<'a>(header: &'a str, name: &'a str) -> impl Iterator<Item = &'a str> {
     header
         .split(';')
         .filter_map(|kv| kv.trim().split_once('='))
-        .find(|(k, _)| *k == SESSION_COOKIE)
+        .filter(move |(k, _)| *k == name)
         .map(|(_, v)| v)
+}
+
+/// A cookie name as RFC 6265 allows: an HTTP token.
+pub fn is_cookie_name(s: &str) -> bool {
+    !s.is_empty()
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&b))
 }
 
 /// The password in `Authorization: Bearer P` or `Authorization: Basic`
@@ -191,15 +223,13 @@ pub fn header_password(value: &str) -> Option<Vec<u8>> {
 }
 
 /// `Set-Cookie` for a new session, or with `None` one that clears it.
-pub fn set_cookie(token: Option<&str>, path: &str, secure: bool) -> String {
+pub fn set_cookie(name: &str, token: Option<&str>, path: &str, secure: bool) -> String {
     let (value, age) = match token {
         Some(t) => (t, SESSION_IDLE.as_secs()),
         None => ("", 0),
     };
     let secure = if secure { "; Secure" } else { "" };
-    format!(
-        "{SESSION_COOKIE}={value}; Path={path}; Max-Age={age}; HttpOnly; SameSite=Strict{secure}"
-    )
+    format!("{name}={value}; Path={path}; Max-Age={age}; HttpOnly; SameSite=Strict{secure}")
 }
 
 #[cfg(test)]
@@ -277,11 +307,27 @@ mod tests {
 
     #[test]
     fn parsing() {
+        let all = |h, n| session_cookies(h, n).collect::<Vec<_>>();
         assert_eq!(
-            session_cookie("a=1; deskduet_session=tok; b=2"),
-            Some("tok")
+            all("a=1; deskduet_session=tok; b=2", SESSION_COOKIE),
+            ["tok"]
         );
-        assert_eq!(session_cookie("a=1"), None);
+        assert!(all("a=1", SESSION_COOKIE).is_empty());
+        // One per path, and other instances' cookies ignored.
+        assert_eq!(
+            all(
+                "deskduet_session=a; deskduet_session_6081=b; deskduet_session=c",
+                SESSION_COOKIE
+            ),
+            ["a", "c"]
+        );
+        assert_eq!(
+            all(
+                "deskduet_session=a; deskduet_session_6081=b",
+                "deskduet_session_6081"
+            ),
+            ["b"]
+        );
         assert_eq!(header_password("Bearer s3"), Some(b"s3".to_vec()));
         assert_eq!(header_password("bearer s3"), Some(b"s3".to_vec()));
         // dXNlcjpwOnc= is "user:p:w"
@@ -292,12 +338,42 @@ mod tests {
     #[test]
     fn cookies() {
         assert_eq!(
-            set_cookie(Some("t"), "/desk/", true),
+            set_cookie(SESSION_COOKIE, Some("t"), "/desk/", true),
             "deskduet_session=t; Path=/desk/; Max-Age=604800; HttpOnly; SameSite=Strict; Secure"
         );
         assert_eq!(
-            set_cookie(None, "/", false),
+            set_cookie(SESSION_COOKIE, None, "/", false),
             "deskduet_session=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict"
         );
+        assert_eq!(
+            set_cookie("deskduet_session_6081", None, "/", false),
+            "deskduet_session_6081=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict"
+        );
+    }
+
+    #[test]
+    fn cookie_names() {
+        let name = |h| Auth::new("pw").cookie_name(h);
+        assert_eq!(name(Some("localhost:6081")), "deskduet_session_6081");
+        assert_eq!(name(Some("127.0.0.1:16082")), "deskduet_session_16082");
+        assert_eq!(name(Some("[::1]:16083")), "deskduet_session_16083");
+        // No port: 80 or 443, the name before #373.
+        assert_eq!(name(Some("localhost")), "deskduet_session");
+        assert_eq!(name(Some("[::1]")), "deskduet_session");
+        assert_eq!(name(None), "deskduet_session");
+        assert_eq!(name(Some("bad host:x")), "deskduet_session");
+        let fixed = Auth::with_cookie_name("pw", Some("desk_alice".into()));
+        assert_eq!(fixed.cookie_name(Some("localhost:6081")), "desk_alice");
+        assert_eq!(fixed.cookie_name(None), "desk_alice");
+    }
+
+    #[test]
+    fn cookie_name_syntax() {
+        for ok in ["deskduet", "desk_alice", "a-1.b", "x!#$%&'*+^`|~"] {
+            assert!(is_cookie_name(ok), "{ok}");
+        }
+        for bad in ["", "a b", "a;b", "a=b", "a,b", "\"a\"", "d\u{e9}sk", "a\tb"] {
+            assert!(!is_cookie_name(bad), "{bad}");
+        }
     }
 }
