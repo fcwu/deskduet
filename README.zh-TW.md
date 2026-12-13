@@ -99,6 +99,7 @@ docker run -d -p 6080:80 \
 | `PASSWORD` | `ubuntu` | `USER` 的密碼，給 `sudo` 用；root 不使用 |
 | `LANG` | `C.UTF-8` | 桌面的 locale；image 裡有的 UTF-8 locale 都可以設 |
 | `WEB_PASSWORD` | | 網頁用戶端與 HTTP API 的密碼，見[密碼](#密碼) |
+| `COOKIE_NAME` | `deskduet_session_<port>` | 登入 cookie 的名稱；見[密碼](#密碼) |
 | `HTTP_PORT` | `80` | 容器內網頁用戶端的 port |
 | `RELATIVE_URL_ROOT` | | 同時在 `/<prefix>/` 下提供服務；見 [子路徑](#子路徑) |
 | `MODE` | `person` | 設 `agent` 給 AI agent 操作、你在旁邊看的桌面：可接手與交還、顯示頂端列、記錄 agent 的輸入；見[給人用或給 agent 用的桌面](#給人用或給-agent-用的桌面) |
@@ -119,6 +120,8 @@ docker run -d -p 6080:80 \
 ### 密碼
 
 `WEB_PASSWORD` 保護網頁、VNC WebSocket 和所有 `/api/` 路徑。瀏覽器會看到登入頁；腳本和 agent 帶 `Authorization: Bearer <password>`。沒設的話，連得到這個 port 的人都能操作桌面。
+
+登入在 7 天沒用或容器重啟後失效。登入 cookie 以網址裡的 port 命名，例如 `deskduet_session_6081`，網址沒有 port 時是 `deskduet_session`，所以同一台主機不同 port 的容器可以同時登入，登出其中一個不影響其他的。在 reverse proxy 後面，不同 host name 或不同[子路徑](#子路徑)的 instance 也各有各的 cookie。proxy 用同一個 host name 和路徑提供多個 instance 時（例如兩個 port 轉送時帶同樣的 upstream `Host`），請設 `COOKIE_NAME`。
 
 `VNC_PASSWORD` 只給連 5900 port 的 VNC viewer 用。VNC 只取前 8 個字元，加密也弱，所以 5900 port 不要對外開，或只綁 `127.0.0.1`。
 

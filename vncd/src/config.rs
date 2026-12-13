@@ -113,6 +113,8 @@ pub struct Config {
     pub webrtc_host: Option<String>,
     /// `WEB_PASSWORD`: guards the web page, the WebSockets and the API.
     pub web_password: Option<String>,
+    /// `COOKIE_NAME`: the login cookie's name instead of one from the port.
+    pub cookie_name: Option<String>,
     /// URL prefix without leading or trailing slash.
     pub relative_url_root: Option<String>,
     pub desktop: Desktop,
@@ -190,7 +192,16 @@ impl Config {
                  or the web page and API would have no password"
             );
         }
+        let cookie_name = get("COOKIE_NAME").map(|v| v.trim().to_string());
+        if let Some(n) = &cookie_name
+            && !crate::auth::is_cookie_name(n)
+        {
+            bail!(
+                "COOKIE_NAME {n:?} is not a valid cookie name: use letters, digits and !#$%&'*+-.^_`|~"
+            );
+        }
         Ok(Self {
+            cookie_name,
             password: get("PASSWORD").unwrap_or_else(|| "ubuntu".into()),
             vnc_password: get("VNC_PASSWORD"),
             xvnc_args: split("XVNC_ARGS")?,
@@ -474,6 +485,22 @@ mod tests {
         assert!(cfg(&[("USER", "bad user")]).is_err());
         assert!(cfg(&[("USER", "../etc")]).is_err());
         assert!(cfg(&[("VNCD_DESKTOP", "kde")]).is_err());
+    }
+
+    #[test]
+    fn cookie_name() {
+        assert_eq!(cfg(&[]).unwrap().cookie_name, None);
+        assert_eq!(
+            cfg(&[("COOKIE_NAME", "desk_alice")])
+                .unwrap()
+                .cookie_name
+                .as_deref(),
+            Some("desk_alice")
+        );
+        for bad in ["a b", "a;b", "a=b"] {
+            let e = cfg(&[("COOKIE_NAME", bad)]).unwrap_err().to_string();
+            assert!(e.contains("COOKIE_NAME"), "{e}");
+        }
     }
 
     #[test]

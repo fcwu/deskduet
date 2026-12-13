@@ -105,6 +105,7 @@ docker run -d -p 6080:80 \
 | `PASSWORD` | `ubuntu` | Password of `USER`, for `sudo`; not used for root |
 | `LANG` | `C.UTF-8` | Locale of the desktop; set another UTF-8 locale if the image has it |
 | `WEB_PASSWORD` | | Password of the web client and the HTTP API; see [Passwords](#passwords) |
+| `COOKIE_NAME` | `deskduet_session_<port>` | Name of the login cookie; see [Passwords](#passwords) |
 | `HTTP_PORT` | `80` | Port of the web client inside the container |
 | `RELATIVE_URL_ROOT` | | Serve under `/<prefix>/` as well; see [Serving under a sub-path](#serving-under-a-sub-path) |
 | `MODE` | `person` | `agent` for a desktop an AI agent drives while you watch: take over and hand back, a top bar, agent input recorded; see [A desktop for a person or for an agent](#a-desktop-for-a-person-or-for-an-agent) |
@@ -125,6 +126,8 @@ docker run -d -p 6080:80 \
 ### Passwords
 
 `WEB_PASSWORD` guards the page, the VNC WebSocket and every `/api/` path. Browsers get a login page; scripts and agents send `Authorization: Bearer <password>`. Without it, anyone who reaches the port controls the desktop.
+
+A login lasts 7 days of disuse or until the container restarts. Its cookie is named after the port in the address, such as `deskduet_session_6081`, or `deskduet_session` without a port, so containers on different ports of one host stay logged in side by side and logging out of one leaves the others. Behind a reverse proxy, instances on different host names or [sub-paths](#serving-under-a-sub-path) keep separate cookies too. Set `COOKIE_NAME` when a proxy serves several instances under one host name and path, such as on two ports with the same upstream `Host`.
 
 `VNC_PASSWORD` is for VNC viewers on port 5900 only. VNC uses just its first 8 characters with weak encryption, so keep port 5900 unpublished or bound to `127.0.0.1`.
 

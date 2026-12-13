@@ -61,7 +61,9 @@ impl Ctx {
 
 /// The web password guard, when `WEB_PASSWORD` is set.
 pub fn web_auth(cfg: &Config) -> Option<Arc<Auth>> {
-    cfg.web_password.as_deref().map(Auth::new)
+    cfg.web_password
+        .as_deref()
+        .map(|p| Auth::with_cookie_name(p, cfg.cookie_name.clone()))
 }
 
 const LOGIN_PAGE: &str = include_str!("login.html");
@@ -73,6 +75,15 @@ fn peer_ip(req: &Request) -> IpAddr {
         .get::<ConnectInfo<SocketAddr>>()
         .map(|c| c.0.ip())
         .unwrap_or(IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED))
+}
+
+/// The host and port the client asked for: `Host`, or the URI's authority
+/// on HTTP/2, which names the session cookie.
+fn host<'a>(headers: &'a HeaderMap, uri: &'a Uri) -> Option<&'a str> {
+    headers
+        .get(header::HOST)
+        .and_then(|v| v.to_str().ok())
+        .or_else(|| uri.authority().map(|a| a.as_str()))
 }
 
 fn is_cross_site(headers: &HeaderMap) -> bool {
@@ -88,13 +99,15 @@ async fn require_access(State(auth): State<Arc<Auth>>, mut req: Request, next: N
     if path == "/api/login" {
         return next.run(req).await;
     }
-    let cookie = req
+    let name = auth.cookie_name(host(req.headers(), req.uri()));
+    let end = req
         .headers()
         .get_all(header::COOKIE)
         .iter()
         .filter_map(|v| v.to_str().ok())
-        .find_map(|v| auth::session_cookie(v).map(str::to_string));
-    if let Some(end) = cookie.and_then(|t| auth.use_session(&t)) {
+        .flat_map(|v| auth::session_cookies(v, &name))
+        .find_map(|t| auth.use_session(t));
+    if let Some(end) = end {
         req.extensions_mut().insert(end);
         return next.run(req).await;
     }
@@ -186,6 +199,7 @@ async fn api_login(State(ctx): State<Ctx>, req: Request) -> Response {
         return StatusCode::UNSUPPORTED_MEDIA_TYPE.into_response();
     }
     let ip = peer_ip(&req);
+    let name = auth.cookie_name(host(req.headers(), req.uri()));
     let secure = req
         .headers()
         .get("x-forwarded-proto")
@@ -199,7 +213,7 @@ async fn api_login(State(ctx): State<Ctx>, req: Request) -> Response {
     match auth.guess(ip, password.as_bytes()).await {
         Guess::Right => {
             let token = auth.create_session();
-            let cookie = auth::set_cookie(Some(&token), &ctx.cookie_path(), secure);
+            let cookie = auth::set_cookie(&name, Some(&token), &ctx.cookie_path(), secure);
             (StatusCode::NO_CONTENT, [(header::SET_COOKIE, cookie)]).into_response()
         }
         Guess::Wrong => {
@@ -213,19 +227,24 @@ async fn api_login(State(ctx): State<Ctx>, req: Request) -> Response {
     }
 }
 
-async fn api_logout(State(ctx): State<Ctx>, headers: HeaderMap) -> Response {
+async fn api_logout(State(ctx): State<Ctx>, uri: Uri, headers: HeaderMap) -> Response {
     let Some(auth) = ctx.auth.clone() else {
         return StatusCode::NOT_FOUND.into_response();
     };
     if is_cross_site(&headers) {
         return (StatusCode::FORBIDDEN, "cross-site request").into_response();
     }
+    let name = auth.cookie_name(host(&headers, &uri));
     for v in headers.get_all(header::COOKIE).iter() {
-        if let Some(t) = v.to_str().ok().and_then(auth::session_cookie) {
+        for t in v
+            .to_str()
+            .into_iter()
+            .flat_map(|v| auth::session_cookies(v, &name))
+        {
             auth.end_session(t);
         }
     }
-    let cookie = auth::set_cookie(None, &ctx.cookie_path(), false);
+    let cookie = auth::set_cookie(&name, None, &ctx.cookie_path(), false);
     (StatusCode::NO_CONTENT, [(header::SET_COOKIE, cookie)]).into_response()
 }
 
@@ -1462,6 +1481,94 @@ mod tests {
         assert_eq!(status, StatusCode::UNAUTHORIZED);
     }
 
+    /// Log in through `host` and return the `Cookie` pair it set.
+    async fn session_at(svc: &axum::routing::RouterIntoService<Body>, host: &str) -> String {
+        let (req, body) = login("pw");
+        let (status, headers, _) = call(svc, req.header(header::HOST, host), &body).await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+        let c = headers[header::SET_COOKIE].to_str().unwrap();
+        c.split(';').next().unwrap().to_string()
+    }
+
+    async fn state_at(
+        svc: &axum::routing::RouterIntoService<Body>,
+        host: &str,
+        jar: &str,
+    ) -> StatusCode {
+        let req = with_cookie("/api/state?id=-1", jar).header(header::HOST, host);
+        call(svc, req, "").await.0
+    }
+
+    #[tokio::test]
+    async fn instances_on_two_ports_keep_their_logins() {
+        // One browser, one cookie jar for "localhost", two containers.
+        let (s1, _, _d1) = setup(&[("WEB_PASSWORD", "pw")]);
+        let (s2, _, _d2) = setup(&[("WEB_PASSWORD", "pw")]);
+        let a = app(s1.clone(), web_auth(&s1.cfg));
+        let b = app(s2.clone(), web_auth(&s2.cfg));
+        let ca = session_at(&a, "localhost:6081").await;
+        let cb = session_at(&b, "localhost:6082").await;
+        assert!(ca.starts_with("deskduet_session_6081="), "{ca}");
+        assert!(cb.starts_with("deskduet_session_6082="), "{cb}");
+        let jar = format!("{ca}; {cb}");
+        assert_eq!(state_at(&a, "localhost:6081", &jar).await, StatusCode::OK);
+        assert_eq!(state_at(&b, "localhost:6082", &jar).await, StatusCode::OK);
+        // Logging out of one clears only its own cookie.
+        let req = with_cookie("/api/logout", &jar)
+            .method("POST")
+            .header(header::HOST, "localhost:6081");
+        let (status, headers, _) = call(&a, req, "").await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+        let cleared = headers[header::SET_COOKIE].to_str().unwrap();
+        assert!(
+            cleared.starts_with("deskduet_session_6081=;") && cleared.contains("Max-Age=0"),
+            "{cleared}"
+        );
+        assert_eq!(
+            state_at(&a, "localhost:6081", &jar).await,
+            StatusCode::UNAUTHORIZED
+        );
+        assert_eq!(state_at(&b, "localhost:6082", &cb).await, StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn every_cookie_with_the_name_is_tried() {
+        // A stale cookie on another path comes first.
+        let (s, _, _d) = setup(&[("WEB_PASSWORD", "pw")]);
+        let svc = app(s.clone(), web_auth(&s.cfg));
+        let live = session_at(&svc, "localhost:6081").await;
+        let jar = format!("deskduet_session_6081=stale; {live}");
+        assert_eq!(state_at(&svc, "localhost:6081", &jar).await, StatusCode::OK);
+        // Another port's name is not this instance's.
+        assert_eq!(
+            state_at(&svc, "localhost:6082", &live).await,
+            StatusCode::UNAUTHORIZED
+        );
+    }
+
+    #[tokio::test]
+    async fn cookie_name_from_the_http2_authority() {
+        // HTTP/2 carries the host in `:authority`, not in `Host`.
+        let (s, _, _d) = setup(&[("WEB_PASSWORD", "pw")]);
+        let svc = app(s.clone(), web_auth(&s.cfg));
+        let (req, body) = login("pw");
+        let (_, headers, _) = call(&svc, req.uri("http://localhost:6083/api/login"), &body).await;
+        let c = headers[header::SET_COOKIE].to_str().unwrap();
+        assert!(c.starts_with("deskduet_session_6083="), "{c}");
+        let pair = c.split(';').next().unwrap();
+        let req = with_cookie("http://localhost:6083/api/state?id=-1", pair);
+        assert_eq!(call(&svc, req, "").await.0, StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn cookie_name_setting() {
+        let (s, _, _d) = setup(&[("WEB_PASSWORD", "pw"), ("COOKIE_NAME", "desk_alice")]);
+        let svc = app(s.clone(), web_auth(&s.cfg));
+        let c = session_at(&svc, "localhost:6081").await;
+        assert!(c.starts_with("desk_alice="), "{c}");
+        assert_eq!(state_at(&svc, "other:1", &c).await, StatusCode::OK);
+    }
+
     #[tokio::test(start_paused = true)]
     async fn login_refusals() {
         let (state, _, _d) = setup(&[("WEB_PASSWORD", "pw")]);
@@ -1521,8 +1628,10 @@ mod tests {
         use tokio_tungstenite::tungstenite::client::IntoClientRequest;
         let (state, _, _d) = setup(&[("WEB_PASSWORD", "pw")]);
         let public = app(state.clone(), web_auth(&state.cfg));
-        let cookie = session(&public, "pw").await;
         let addr = serve(public.clone()).await;
+        // The WebSocket client sends `Host: <addr>`, which names the cookie.
+        let host = addr.to_string();
+        let cookie = session_at(&public, &host).await;
         let mut req = format!("ws://{addr}/api/clipboard")
             .into_client_request()
             .unwrap();
@@ -1535,6 +1644,7 @@ mod tests {
         let out = Request::builder()
             .method("POST")
             .uri("/api/logout")
+            .header(header::HOST, &host)
             .header(header::COOKIE, &cookie);
         let (status, headers, _) = call(&public, out, "").await;
         assert_eq!(status, StatusCode::NO_CONTENT);
@@ -1556,6 +1666,10 @@ mod tests {
         })
         .await;
         assert!(closed.is_ok(), "socket still open after log out");
+        assert_eq!(
+            state_at(&public, &host, &cookie).await,
+            StatusCode::UNAUTHORIZED
+        );
         let (status, _, _) = call(&public, with_cookie("/api/state", &cookie), "").await;
         assert_eq!(status, StatusCode::UNAUTHORIZED);
         // Log out refuses cross-site requests.
@@ -1791,8 +1905,9 @@ mod tests {
         use tokio_tungstenite::tungstenite::client::IntoClientRequest;
         let (port, _) = fake_devtools().await;
         let (svc, _d) = browser_app(&[("AGENT_API", "true"), ("WEB_PASSWORD", "pw")], port);
-        let cookie = session(&svc, "pw").await;
         let addr = serve(svc.clone()).await;
+        let host = addr.to_string();
+        let cookie = session_at(&svc, &host).await;
         let mut req = format!("ws://{addr}/api/browser/devtools/browser/b1")
             .into_client_request()
             .unwrap();
@@ -1810,6 +1925,7 @@ mod tests {
         let out = Request::builder()
             .method("POST")
             .uri("/api/logout")
+            .header(header::HOST, &host)
             .header(header::COOKIE, &cookie);
         assert_eq!(call(&svc, out, "").await.0, StatusCode::NO_CONTENT);
         let closed = tokio::time::timeout(Duration::from_secs(5), async {
