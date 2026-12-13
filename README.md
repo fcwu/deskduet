@@ -10,6 +10,8 @@ DeskDuet puts an Ubuntu or Debian desktop in a Docker container and opens it in 
 
 Your AI agent works on the same desktop at the same time, through MCP or an HTTP API: screenshots, mouse, keyboard, and the browser through the DevTools protocol. You see every click it makes.
 
+<img src="screenshots/agent-working.jpg" width=700 alt="The agent types into Chromium: its pointer is labelled Agent and the bar shows Agent working"/>
+
 The desktop is Xfce, GNOME with the Ubuntu look, or labwc on Wayland.
 
 DeskDuet was called `docker-ubuntu-vnc-desktop` until 6.x. Those images stay at `ghcr.io/fcwu/docker-ubuntu-vnc-desktop` and get no updates; pull `ghcr.io/fcwu/deskduet` instead.
@@ -289,11 +291,15 @@ While an agent acts, the page draws its pointer with an "Agent" label and a ripp
 
 With `MODE=agent`, either the agent or you control the desktop. It starts with the agent. As soon as you click, drag, scroll or type on the desktop in the web page, you take over: from then on `/api/input`, `/api/type` and the MCP tools that change the desktop answer `423 Locked` with "Taken over by the user", and MCP clients get it as a tool error the model can read. Any key takes over, a lone Shift or Ctrl included. Moving the mouse alone does not take over. Screenshots, `wait`, the window list and reads keep working, so the agent can see what you did. "Take over" in the bar or the dock does the same without touching the desktop. Only "Hand back" in the bar or the dock lets the agent act again. With `MODE=person` there is nothing to take over: agent input is never refused and `/api/control` answers 404.
 
+<img src="screenshots/agent-taken-over.jpg" width=700 alt="After a click on the desktop the bar shows You are in control and Hand back"/>
+
 `GET /api/control` answers `{"by": "agent"}` or `{"by": "person"}`, and `/api/state` reports it as `control`. The page takes over with `PUT /api/control` and `{"by": "person"}` and hands back with `{"by": "agent"}`, behind the web password like the rest of the API. There is no MCP tool for it, so an agent cannot take control back by itself. The Browser API is not stopped by a take over.
 
 ### Top bar
 
 For a page that embeds DeskDuet, or a person who wants to see at a glance who is in control, the web client can show a bar at the top instead of the dock. It appears when the page URL has `?bar=`, when `TOP_BAR` is set, or with `MODE=agent`, which shows `control,recording,activity`; otherwise the dock stays. The bar shows exactly the items you list. Each item shows a tooltip when you point at it.
+
+<img src="screenshots/top-bar-all.jpg" width=700 alt="The top bar with every item and the Settings popover open"/>
 
 | Item | Shows |
 |------|-------|
@@ -312,6 +318,8 @@ List the items after `bar=`, separated by commas: `http://localhost:6080/?bar=ac
 With `MODE=agent`, a click on the desktop still takes over when the bar leaves out `control`, but then there is no Hand back button. Whoever leaves `control` out hands back themselves, with the `deskduet:handback` message below or `PUT /api/control` and `{"by": "agent"}`.
 
 Inside an `<iframe>` the bar is compact, and the host page can follow the state with `postMessage` and, with `MODE=agent`, take over and hand back:
+
+<img src="screenshots/iframe-host.jpg" width=700 alt="A host page embeds DeskDuet with ?bar=activity and has its own Take over and Hand back buttons"/>
 
 ```html
 <iframe id="desk" src="https://desk.example.com/?bar=activity"
@@ -348,6 +356,8 @@ The answer, and every later change, arrives as `{"type": "deskduet:state", "mode
 ### Activity log
 
 DeskDuet can record what the screen showed around each input, so you can see afterwards what an agent did and why. It records agent input with `MODE=agent` or `RECORD=agent`, and nothing by default. Open it with the Activity button in the dock or the `activity` item of the top bar. It lists the 20 newest records, newest first; click a picture to see it full size, and click it or press Escape to close it.
+
+<img src="screenshots/activity-log.jpg" width=700 alt="The Activity panel lists frames before and after each agent input, with the agent note"/>
 
 - Input opens a recording window. The screen just before the input is kept, then a sample every 500 ms is kept only when it differs from the last kept frame, and the screen 5 seconds after the last input is always kept. A blinking cursor or a clock does not count as a change.
 - Each frame lists the inputs since the one before it, who made them, agent or person, and the agent's reason. Agents give the reason as `note` on `/api/input` or on any MCP tool:

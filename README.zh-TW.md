@@ -10,6 +10,8 @@ DeskDuet 把 Ubuntu 或 Debian 桌面裝進 Docker 容器，直接在瀏覽器�
 
 你的 AI agent 同時在同一個桌面上工作，透過 MCP 或 HTTP API 截圖、操作滑鼠鍵盤，也能用 DevTools protocol 操作瀏覽器。它點的每一下你都看得到。
 
+<img src="screenshots/agent-working.jpg" width=700 alt="agent 在 Chromium 打字：游標帶 Agent 標籤，頂端列顯示 Agent working"/>
+
 桌面有 Xfce、Ubuntu 外觀的 GNOME，或 Wayland 上的 labwc。
 
 DeskDuet 到 6.x 為止叫 `docker-ubuntu-vnc-desktop`。那些 image 留在 `ghcr.io/fcwu/docker-ubuntu-vnc-desktop`，不再更新；請改用 `ghcr.io/fcwu/deskduet`。
@@ -283,11 +285,15 @@ agent 操作時，頁面會畫出帶「Agent」標籤的游標，點擊處有漣
 
 `MODE=agent` 下，桌面不是由 agent 控制，就是由你控制，一開始是 agent。你在網頁的桌面上點擊、拖曳、捲動或打字，就立刻接手：之後 `/api/input`、`/api/type` 和會改變桌面的 MCP 工具都回 `423 Locked` 和「Taken over by the user」，MCP client 會收到模型讀得懂的工具錯誤。任何按鍵都會接手，單按 Shift 或 Ctrl 也算。只移動滑鼠不算接手。截圖、`wait`、視窗清單和讀取照常運作，agent 可以看到你做了什麼。頂端列或 dock 上的「Take over」不用碰桌面也能接手。只有頂端列或 dock 的「Hand back」能讓 agent 繼續。`MODE=person` 下沒有接手這回事：agent 的輸入永遠不會被拒絕，`/api/control` 回 404。
 
+<img src="screenshots/agent-taken-over.jpg" width=700 alt="在桌面上點一下之後，頂端列顯示 You are in control 和 Hand back"/>
+
 `GET /api/control` 回 `{"by": "agent"}` 或 `{"by": "person"}`，`/api/state` 以 `control` 回報。頁面用 `PUT /api/control` 送 `{"by": "person"}` 接手、送 `{"by": "agent"}` 交還，跟其他 API 一樣受網頁密碼保護。沒有對應的 MCP 工具，agent 沒辦法自己把控制權拿回去。接手不會停住 Browser API。
 
 ### 頂端列
 
 給嵌入 DeskDuet 的頁面，或想一眼看出誰在控制的人，網頁用戶端可以在上方顯示一條頂端列取代 dock。網址帶 `?bar=`、設了 `TOP_BAR`，或 `MODE=agent` 時才會出現，否則還是 dock。`MODE=agent` 預設顯示 `control,recording,activity`。頂端列只顯示你列出的項目。滑鼠移到頂端列的每個項目上都會顯示說明。
+
+<img src="screenshots/top-bar-all.jpg" width=700 alt="列出所有項目的頂端列，Settings 面板展開"/>
 
 | 項目 | 顯示 |
 |------|------|
@@ -306,6 +312,8 @@ agent 操作時，頁面會畫出帶「Agent」標籤的游標，點擊處有漣
 `MODE=agent` 下，頂端列沒有 `control` 時，在桌面上點擊照樣會接手，但沒有 Hand back 按鈕。拿掉 `control` 的人要自己交還：送下面的 `deskduet:handback` 訊息，或用 `PUT /api/control` 送 `{"by": "agent"}`。
 
 放在 `<iframe>` 裡時頂端列會變精簡，外層頁面可以用 `postMessage` 追蹤狀態，`MODE=agent` 下還能接手與交還：
+
+<img src="screenshots/iframe-host.jpg" width=700 alt="外層頁面以 ?bar=activity 嵌入 DeskDuet，自己放接手與交還按鈕"/>
 
 ```html
 <iframe id="desk" src="https://desk.example.com/?bar=activity"
@@ -342,6 +350,8 @@ agent 操作時，頁面會畫出帶「Agent」標籤的游標，點擊處有漣
 ### 活動紀錄
 
 DeskDuet 可以記下每次輸入前後畫面的樣子，事後可以看到 agent 做了什麼、為什麼做。`MODE=agent` 或 `RECORD=agent` 時記錄 agent 的輸入，預設什麼都不記。用 dock 上的 Activity 按鈕或頂端列的 `activity` 項目打開。面板列出最新的 20 筆，新的在上面；點圖片可以看原尺寸，再點一下或按 Escape 關閉。
+
+<img src="screenshots/activity-log.jpg" width=700 alt="活動紀錄面板列出 agent 每次輸入前後的畫面和它寫的 note"/>
 
 - 輸入會開始一段錄製。輸入前一刻的畫面一定保留，接著每 500 ms 取樣一次，跟上一張保留的畫面差夠多才保留，最後一次輸入後 5 秒的畫面也一定保留。游標閃爍或時鐘跳動不算變化。
 - 每張畫面列出它和上一張之間的輸入、是誰做的、agent 還是人，以及 agent 給的理由。Agent 在 `/api/input` 或任何 MCP 工具加上 `note` 就是理由：
