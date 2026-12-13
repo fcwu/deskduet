@@ -99,8 +99,10 @@ docker run -d -p 6080:80 \
 | `WEB_PASSWORD` | | 網頁用戶端與 HTTP API 的密碼，見[密碼](#密碼) |
 | `HTTP_PORT` | `80` | 容器內網頁用戶端的 port |
 | `RELATIVE_URL_ROOT` | | 同時在 `/<prefix>/` 下提供服務；見 [子路徑](#子路徑) |
+| `MODE` | `person` | 設 `agent` 給 AI agent 操作、你在旁邊看的桌面：可接手與交還、顯示頂端列、記錄 agent 的輸入；見[給人用或給 agent 用的桌面](#給人用或給-agent-用的桌面) |
 | `AGENT_API` | `true` | 設 `false` 關閉給 AI agent 用的截圖、輸入、MCP 和瀏覽器 endpoint；見 [Agent API 與 MCP](#agent-api-與-mcp) |
-| `RECORD` | `agent` | 記錄輸入前後的畫面：`agent` 只記 agent 的輸入，`all` 連人的輸入也記，`off` 不記；見 [活動紀錄](#活動紀錄) |
+| `TOP_BAR` | `MODE=agent` 時為 `control,recording,activity` | 每個頁面都用頂端列取代 dock，例如 `activity,logout`、`all` 或 `none`；見[頂端列](#頂端列) |
+| `RECORD` | `off`；`MODE=agent` 時為 `agent` | 記錄輸入前後的畫面：`agent` 只記 agent 的輸入，`all` 連人的輸入也記，`off` 不記；見 [活動紀錄](#活動紀錄) |
 | `RECORD_TEXT` | `false` | 設 `true` 在活動紀錄裡存打的文字；否則只存打了幾個字 |
 | `ACTION_LOG_DIR` | | 另外把活動紀錄寫到這個目錄，檔名是 `<seq>.json` 和 `<seq>.jpg` |
 | `RESOLUTION` | 跟著瀏覽器視窗 | 固定解析度，例如 `1920x1080` |
@@ -258,19 +260,85 @@ MCP 也有執行指令、讀寫檔案和剪貼簿的工具，agent 不必在終�
 
 `exec` 能做的事跟桌面自己的終端機一樣。`AGENT_API=false` 會連同其他 agent API 一起關掉這些工具。
 
-使用者暫停 agent 時，`exec`、`write_file`、`clipboard_set` 會跟輸入工具一樣收到「Paused by the user」錯誤；`read_file` 和 `clipboard_get` 照常可用。
+`MODE=agent` 下使用者接手期間，`exec`、`write_file`、`clipboard_set` 會跟輸入工具一樣收到「Taken over by the user」錯誤；`read_file` 和 `clipboard_get` 照常可用。
 
-### 看著 agent 操作、隨時暫停
+### 給人用或給 agent 用的桌面
 
-Agent 操作時，網頁會畫出它的游標，標著「Agent」，點擊的位置會有一圈漣漪，dock 會顯示「Agent working」和最後一個動作。輸入的文字只顯示字數，不顯示內容。
+DeskDuet 有兩種用法，`MODE` 為各自挑好預設值。你自己給的設定一律優先；`MODE` 不會開關 agent API，那仍由 `AGENT_API` 決定。
 
-按 dock 上的「Pause agent」可以暫停所有 agent，不必關掉它們的 session。暫停期間，`/api/input`、`/api/type` 和 MCP 的輸入工具都會回 `423 Locked` 和「Paused by the user」；MCP client 會收到模型讀得懂的工具錯誤。截圖和視窗清單照常運作，agent 可以看到你做了什麼。按「Resume」讓它繼續。想要一動手就暫停，可以在 dock 設定打開「Pause agent when I take over」：在桌面上移動滑鼠、點擊、捲動或打字，會暫停 30 秒內有動作的 agent。
+| | `MODE=person`，預設 | `MODE=agent` |
+|---|---|---|
+| 誰控制桌面 | 你；agent 也可以操作 | agent，直到你接手 |
+| 頂端列 | 沒有，用 dock | `control,recording,activity`，除非 `TOP_BAR` 或 `?bar=` 另外指定 |
+| 錄製 | 關閉，除非設了 `RECORD` | agent 的輸入，除非設了 `RECORD` |
 
-`GET /api/state` 會回報 `agentPaused`，最後一個動作放在 `agentAction`。Script 可以用 `POST /api/agent/pause` 送 `{"paused": true}` 來暫停。Browser API 不受暫停影響。
+```shell
+docker run -d -p 6080:80 -e MODE=agent -e WEB_PASSWORD=web-secret \
+  -v /dev/shm:/dev/shm ghcr.io/fcwu/deskduet
+```
+
+### 看著 agent 操作、隨時接手
+
+agent 操作時，頁面會畫出帶「Agent」標籤的游標，點擊處有漣漪效果，dock 或頂端列顯示「Agent working」和最後一個動作。打字只顯示字數，不會顯示內容。
+
+`MODE=agent` 下，桌面不是由 agent 控制，就是由你控制，一開始是 agent。你在網頁的桌面上點擊、拖曳、捲動或打字，就立刻接手：之後 `/api/input`、`/api/type` 和會改變桌面的 MCP 工具都回 `423 Locked` 和「Taken over by the user」，MCP client 會收到模型讀得懂的工具錯誤。只移動滑鼠不算接手。截圖、`wait`、視窗清單和讀取照常運作，agent 可以看到你做了什麼。頂端列或 dock 上的「Take over」不用碰桌面也能接手。只有頂端列或 dock 的「Hand back」能讓 agent 繼續。`MODE=person` 下沒有接手這回事：agent 的輸入永遠不會被拒絕，`/api/control` 回 404。
+
+`GET /api/control` 回 `{"by": "agent"}` 或 `{"by": "person"}`，`/api/state` 以 `control` 回報。頁面用 `PUT /api/control` 送 `{"by": "person"}` 接手、送 `{"by": "agent"}` 交還，跟其他 API 一樣受網頁密碼保護。沒有對應的 MCP 工具，agent 沒辦法自己把控制權拿回去。接手不會停住 Browser API。
+
+### 頂端列
+
+給嵌入 DeskDuet 的頁面，或想一眼看出誰在控制的人，網頁用戶端可以在上方顯示一條頂端列取代 dock。網址帶 `?bar=`、設了 `TOP_BAR`，或 `MODE=agent` 時才會出現，否則還是 dock。`MODE=agent` 預設顯示 `control,recording,activity`。頂端列只顯示你列出的項目。滑鼠移到頂端列的每個項目上都會顯示說明。
+
+| 項目 | 顯示 |
+|------|------|
+| `control` | 誰在控制，以及 Take over 或 Hand back；只在 `MODE=agent` 出現 |
+| `recording` | 桌面在錄製輸入前後畫面時亮起的紅點 |
+| `activity` | agent 最後一個動作，以及打開[活動紀錄](#活動紀錄)的按鈕 |
+| `clipboard` | 跟桌面同步剪貼簿：桌面複製的文字會出現在這裡，這裡打的文字會送到桌面 |
+| `fullscreen` | 全螢幕 |
+| `logout` | 登出，設了 `WEB_PASSWORD` 才顯示 |
+
+項目寫在 `bar=` 後面，用逗號分隔：`http://localhost:6080/?bar=activity,logout`，或用 `-e TOP_BAR=activity,logout` 套用到每個頁面；網址優先。`?bar=all` 顯示所有適用的項目。`?bar=none` 頂端列和 dock 都不顯示，給用 API 自己做控制介面的頁面使用。
+
+`MODE=agent` 下，頂端列沒有 `control` 時，在桌面上點擊照樣會接手，但沒有 Hand back 按鈕。拿掉 `control` 的人要自己交還：送下面的 `deskduet:handback` 訊息，或用 `PUT /api/control` 送 `{"by": "agent"}`。
+
+放在 `<iframe>` 裡時頂端列會變精簡，外層頁面可以用 `postMessage` 追蹤狀態，`MODE=agent` 下還能接手與交還：
+
+```html
+<iframe id="desk" src="https://desk.example.com/?bar=activity"
+        allow="clipboard-read; clipboard-write; fullscreen"
+        style="width: 100%; height: 720px; border: 0"></iframe>
+<script>
+  const desk = document.getElementById('desk');
+  const origin = 'https://desk.example.com';
+  window.addEventListener('message', (e) => {
+    if (e.origin === origin && e.data.type === 'deskduet:state') {
+      console.log('in control:', e.data.by, 'recording:', e.data.recording);
+    }
+  });
+  desk.addEventListener('load', () => {
+    desk.contentWindow.postMessage({ type: 'deskduet:get' }, origin);
+  });
+  function takeOver() {
+    desk.contentWindow.postMessage({ type: 'deskduet:takeover' }, origin);
+  }
+  function handBack() {
+    desk.contentWindow.postMessage({ type: 'deskduet:handback' }, origin);
+  }
+</script>
+```
+
+| 送給 DeskDuet 的訊息 | 作用 |
+|----------------------|------|
+| `{"type": "deskduet:takeover"}` | 接手，跟在桌面上點一下一樣；只限 `MODE=agent` |
+| `{"type": "deskduet:handback"}` | 交還給 agent；只限 `MODE=agent` |
+| `{"type": "deskduet:get"}` | 詢問目前狀態 |
+
+回覆和之後每次變化都以 `{"type": "deskduet:state", "mode", "by", "recording", "agentAction"}` 送出，`MODE=person` 下 `by` 是 null，而且只送給外層頁面最後一則訊息的 origin。設了 `WEB_PASSWORD` 時登入 cookie 是 `SameSite=Strict`，外層頁面必須跟 DeskDuet 同一個 site，例如放在同一個 reverse proxy 後面。
 
 ### 活動紀錄
 
-DeskDuet 會記下每次輸入前後畫面的樣子，事後可以看到 agent 做了什麼、為什麼做。用 dock 上的 Activity 按鈕打開。
+DeskDuet 可以記下每次輸入前後畫面的樣子，事後可以看到 agent 做了什麼、為什麼做。`MODE=agent` 或 `RECORD=agent` 時記錄 agent 的輸入，預設什麼都不記。用 dock 上的 Activity 按鈕或頂端列的 `activity` 項目打開。
 
 - 輸入會開始一段錄製。輸入前一刻的畫面一定保留，接著每 500 ms 取樣一次，跟上一張保留的畫面差夠多才保留，最後一次輸入後 5 秒的畫面也一定保留。游標閃爍或時鐘跳動不算變化。
 - 每張畫面列出它和上一張之間的輸入、是誰做的、agent 還是人，以及 agent 給的理由。Agent 在 `/api/input` 或任何 MCP 工具加上 `note` 就是理由：
@@ -283,7 +351,7 @@ curl -H 'Authorization: Bearer secret' 'http://localhost:6080/api/actions?since=
 curl -H 'Authorization: Bearer secret' -o frame.jpg http://localhost:6080/api/actions/12.jpg
 ```
 
-- 預設 `RECORD=agent` 只記 agent 開始的錄製；`RECORD=all` 連人的點擊和按鍵也記；`RECORD=off` 什麼都不記。
+- `RECORD=agent` 只記 agent 開始的錄製，是 `MODE=agent` 的預設；`RECORD=all` 連人的點擊和按鍵也記；`RECORD=off` 什麼都不記，是 `MODE=person` 的預設。
 - `RECORD` 只決定啟動時的模式。桌面執行中可以用 Activity 面板的按鈕或 HTTP 切換；關掉時，進行中的錄製會立刻結束：
 
 ```shell

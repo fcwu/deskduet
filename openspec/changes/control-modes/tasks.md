@@ -1,0 +1,18 @@
+## 1. Backend
+
+- [x] 1.1 Tests: `MODE` parsing and its defaults; explicit `RECORD` and `TOP_BAR` win; `/api/control` 404 in person mode, GET/PUT, guard and password in agent mode; 423 "Taken over by the user" for `/api/input`, agent `/api/type`, MCP input tools, `exec`, `write_file`, `clipboard_set`; reads still work; the page's `/api/type` takes over in agent mode only; hand back; `/api/state` reports `config.mode`, `control`, `recording`, `config.topBar`; changes end the long poll; `/api/agent/pause` is gone; no MCP tool
+- [x] 1.2 `control.rs`: `Mode` and its defaults, `By`, `Control`, `TAKEN_OVER`
+- [x] 1.3 Drop the pause: `activity.rs`, `state.rs`, `web.rs`, `mcp.rs`
+- [x] 1.4 `record.rs`: `recording()` and a change callback; `config.rs` applies the `RECORD` default from `MODE`
+- [x] 1.5 `cargo fmt`, `clippy -D warnings`, `cargo test`, as root and as `--user 1000:1000`
+
+## 2. Web client
+
+- [x] 2.1 `vncd-bar.js`: items, `all`, `none`, `control` only in agent mode, tooltips, compact, `postMessage`
+- [x] 2.2 `app.js`: hand states to the bar, `vncd_bar=1` for the frame
+- [x] 2.3 `vncd-dock.js`: in agent mode take over on click, drag, scroll or type and show Take over / Hand back; in person mode neither; drop the take over setting; bar mode hides the dock but keeps its popovers
+
+## 3. Docs and check
+
+- [x] 3.1 README.md and README.zh-TW.md: `MODE` near `AGENT_API`, taking over, a table of bar items, an `<iframe>` example, `RECORD` default
+- [x] 3.2 xfce4 image, both modes: person with no bar and no control buttons; agent with the bar, taken over by a click on the desktop, handed back; person with `?bar=all`; embedded

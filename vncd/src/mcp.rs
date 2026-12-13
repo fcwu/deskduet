@@ -11,14 +11,14 @@ use base64::Engine;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::activity::PAUSED;
 use crate::agent::{self, Action, Agent, Bounds};
+use crate::control::TAKEN_OVER;
 use crate::wait;
 
-/// Where agent input meets the person: the pause, and the record of what
-/// the agent did.
+/// Where agent input meets the person: the take over, and the record of
+/// what the agent did.
 pub trait InputGate: Send + Sync {
-    fn paused(&self) -> bool;
+    fn taken_over(&self) -> bool;
     /// Note actions that ran.
     fn acted(&self, actions: &[Action]);
 }
@@ -194,9 +194,9 @@ fn result(id: Value, result: Value) -> Value {
     json!({"jsonrpc": "2.0", "id": id, "result": result})
 }
 
-fn paused_error() -> Value {
+fn taken_over_error() -> Value {
     tool_error(format!(
-        "{PAUSED}. Take a screenshot to see what they did, and try again after they resume."
+        "{TAKEN_OVER}. Take a screenshot to see what they did, and try again after they hand back control."
     ))
 }
 
@@ -425,7 +425,7 @@ async fn call(state: Arc<AppState>, name: &str, args: Value) -> Option<Value> {
     let recorder = state.recorder.clone();
     // Tools that change the desktop wait for the user to resume; reads
     // keep working.
-    if gate.paused()
+    if gate.taken_over()
         && matches!(
             name,
             "click"
@@ -439,7 +439,7 @@ async fn call(state: Arc<AppState>, name: &str, args: Value) -> Option<Value> {
                 | "clipboard_set"
         )
     {
-        return Some(paused_error());
+        return Some(taken_over_error());
     }
     let (args, note) = match args {
         Value::Object(mut o) => {

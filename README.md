@@ -105,8 +105,10 @@ docker run -d -p 6080:80 \
 | `WEB_PASSWORD` | | Password of the web client and the HTTP API; see [Passwords](#passwords) |
 | `HTTP_PORT` | `80` | Port of the web client inside the container |
 | `RELATIVE_URL_ROOT` | | Serve under `/<prefix>/` as well; see [Serving under a sub-path](#serving-under-a-sub-path) |
+| `MODE` | `person` | `agent` for a desktop an AI agent drives while you watch: take over and hand back, a top bar, agent input recorded; see [A desktop for a person or for an agent](#a-desktop-for-a-person-or-for-an-agent) |
 | `AGENT_API` | `true` | `false` turns off the screenshot, input, MCP and browser endpoints for AI agents; see [Agent API and MCP](#agent-api-and-mcp) |
-| `RECORD` | `agent` | Record the screen around input: `agent` for agent input, `all` for the person's input too, `off` for nothing; see [Activity log](#activity-log) |
+| `TOP_BAR` | `control,recording,activity` with `MODE=agent` | Show the top bar instead of the dock on every page, e.g. `activity,logout`, `all` or `none`; see [Top bar](#top-bar) |
+| `RECORD` | `off`, or `agent` with `MODE=agent` | Record the screen around input: `agent` for agent input, `all` for the person's input too, `off` for nothing; see [Activity log](#activity-log) |
 | `RECORD_TEXT` | `false` | `true` stores typed text in the activity log; otherwise only how many characters were typed |
 | `ACTION_LOG_DIR` | | Also write the activity log to this directory as `<seq>.json` and `<seq>.jpg` |
 | `RESOLUTION` | follows the browser window | Fixed screen size such as `1920x1080` |
@@ -264,19 +266,85 @@ MCP also has tools for commands, files and the clipboard, so an agent does not h
 
 `exec` can do what the desktop's own terminal can do. `AGENT_API=false` turns these tools off with the rest of the agent API.
 
-While the user has paused the agent, `exec`, `write_file` and `clipboard_set` get the same "Paused by the user" error as the input tools; `read_file` and `clipboard_get` keep working.
+With `MODE=agent`, while the person has taken over, `exec`, `write_file` and `clipboard_set` get the same "Taken over by the user" error as the input tools; `read_file` and `clipboard_get` keep working.
 
-### Watch and pause the agent
+### A desktop for a person or for an agent
 
-While an agent acts, the page draws its pointer with an "Agent" label and a ripple where it clicks, and the dock shows "Agent working" with the last action. Typed text shows as a count of characters, never as the text.
+DeskDuet has two uses, and `MODE` picks the defaults for each. Settings you give yourself always win, and `MODE` does not turn the agent API on or off; that stays `AGENT_API`.
 
-Click "Pause agent" in the dock to stop all agents without closing their sessions. While paused, `/api/input`, `/api/type` and the MCP input tools answer `423 Locked` with "Paused by the user"; MCP clients get it as a tool error the model can read. Screenshots and the window list keep working, so the agent can see what you did. Click "Resume" to let it go on. To pause as soon as you use the desktop yourself, turn on "Pause agent when I take over" in the dock settings: moving the mouse, clicking, scrolling or typing on the desktop then pauses an agent that acted in the last 30 seconds.
+| | `MODE=person`, the default | `MODE=agent` |
+|---|---|---|
+| Who controls the desktop | you; agents may act too | the agent, until you take over |
+| Top bar | none; the dock | `control,recording,activity`, unless `TOP_BAR` or `?bar=` says otherwise |
+| Recording | off, unless `RECORD` is set | agent input, unless `RECORD` is set |
 
-`GET /api/state` reports `agentPaused` and the last action as `agentAction`. Scripts can pause with `POST /api/agent/pause` and `{"paused": true}`. The Browser API is not paused.
+```shell
+docker run -d -p 6080:80 -e MODE=agent -e WEB_PASSWORD=web-secret \
+  -v /dev/shm:/dev/shm ghcr.io/fcwu/deskduet
+```
+
+### Watch the agent and take over
+
+While an agent acts, the page draws its pointer with an "Agent" label and a ripple where it clicks, and the dock or the bar shows "Agent working" with the last action. Typed text shows as a count of characters, never as the text.
+
+With `MODE=agent`, either the agent or you control the desktop. It starts with the agent. As soon as you click, drag, scroll or type on the desktop in the web page, you take over: from then on `/api/input`, `/api/type` and the MCP tools that change the desktop answer `423 Locked` with "Taken over by the user", and MCP clients get it as a tool error the model can read. Moving the mouse alone does not take over. Screenshots, `wait`, the window list and reads keep working, so the agent can see what you did. "Take over" in the bar or the dock does the same without touching the desktop. Only "Hand back" in the bar or the dock lets the agent act again. With `MODE=person` there is nothing to take over: agent input is never refused and `/api/control` answers 404.
+
+`GET /api/control` answers `{"by": "agent"}` or `{"by": "person"}`, and `/api/state` reports it as `control`. The page takes over with `PUT /api/control` and `{"by": "person"}` and hands back with `{"by": "agent"}`, behind the web password like the rest of the API. There is no MCP tool for it, so an agent cannot take control back by itself. The Browser API is not stopped by a take over.
+
+### Top bar
+
+For a page that embeds DeskDuet, or a person who wants to see at a glance who is in control, the web client can show a bar at the top instead of the dock. It appears when the page URL has `?bar=`, when `TOP_BAR` is set, or with `MODE=agent`, which shows `control,recording,activity`; otherwise the dock stays. The bar shows exactly the items you list. Each item shows a tooltip when you point at it.
+
+| Item | Shows |
+|------|-------|
+| `control` | who is in control, and Take over or Hand back; only with `MODE=agent` |
+| `recording` | a red dot while the desktop is recorded around an input |
+| `activity` | the agent's last action, and a button that opens the [Activity log](#activity-log) |
+| `clipboard` | clipboard sync with the desktop: text copied there shows up, text typed here goes there |
+| `fullscreen` | full screen |
+| `logout` | log out, when `WEB_PASSWORD` is set |
+
+List the items after `bar=`, separated by commas: `http://localhost:6080/?bar=activity,logout`, or `-e TOP_BAR=activity,logout` for every page; the URL wins, in either mode. `?bar=all` shows every item that applies. `?bar=none` shows neither bar nor dock, for a host page that builds its own controls on the API.
+
+With `MODE=agent`, a click on the desktop still takes over when the bar leaves out `control`, but then there is no Hand back button. Whoever leaves `control` out hands back themselves, with the `deskduet:handback` message below or `PUT /api/control` and `{"by": "agent"}`.
+
+Inside an `<iframe>` the bar is compact, and the host page can follow the state with `postMessage` and, with `MODE=agent`, take over and hand back:
+
+```html
+<iframe id="desk" src="https://desk.example.com/?bar=activity"
+        allow="clipboard-read; clipboard-write; fullscreen"
+        style="width: 100%; height: 720px; border: 0"></iframe>
+<script>
+  const desk = document.getElementById('desk');
+  const origin = 'https://desk.example.com';
+  window.addEventListener('message', (e) => {
+    if (e.origin === origin && e.data.type === 'deskduet:state') {
+      console.log('in control:', e.data.by, 'recording:', e.data.recording);
+    }
+  });
+  desk.addEventListener('load', () => {
+    desk.contentWindow.postMessage({ type: 'deskduet:get' }, origin);
+  });
+  function takeOver() {
+    desk.contentWindow.postMessage({ type: 'deskduet:takeover' }, origin);
+  }
+  function handBack() {
+    desk.contentWindow.postMessage({ type: 'deskduet:handback' }, origin);
+  }
+</script>
+```
+
+| Message to DeskDuet | Does |
+|---------------------|------|
+| `{"type": "deskduet:takeover"}` | take over, like clicking on the desktop; `MODE=agent` only |
+| `{"type": "deskduet:handback"}` | hand back to the agent; `MODE=agent` only |
+| `{"type": "deskduet:get"}` | ask for the state |
+
+The answer, and every later change, arrives as `{"type": "deskduet:state", "mode", "by", "recording", "agentAction"}`, with `by` null under `MODE=person`, sent only to the origin of the host page's last message. With `WEB_PASSWORD` the login cookie is `SameSite=Strict`, so the host page must be on the same site as DeskDuet, for example behind the same reverse proxy.
 
 ### Activity log
 
-DeskDuet records what the screen showed around each input, so you can see afterwards what an agent did and why. Open it with the Activity button in the dock.
+DeskDuet can record what the screen showed around each input, so you can see afterwards what an agent did and why. It records agent input with `MODE=agent` or `RECORD=agent`, and nothing by default. Open it with the Activity button in the dock or the `activity` item of the top bar.
 
 - Input opens a recording window. The screen just before the input is kept, then a sample every 500 ms is kept only when it differs from the last kept frame, and the screen 5 seconds after the last input is always kept. A blinking cursor or a clock does not count as a change.
 - Each frame lists the inputs since the one before it, who made them, agent or person, and the agent's reason. Agents give the reason as `note` on `/api/input` or on any MCP tool:
@@ -289,7 +357,7 @@ curl -H 'Authorization: Bearer secret' 'http://localhost:6080/api/actions?since=
 curl -H 'Authorization: Bearer secret' -o frame.jpg http://localhost:6080/api/actions/12.jpg
 ```
 
-- `RECORD=agent`, the default, records windows opened by agents only; `RECORD=all` also the person's clicks and keys; `RECORD=off` nothing.
+- `RECORD=agent`, the default with `MODE=agent`, records windows opened by agents only; `RECORD=all` also the person's clicks and keys; `RECORD=off`, the default with `MODE=person`, nothing.
 - `RECORD` only sets the mode at start. Change it while the desktop runs with the buttons in the Activity panel or over HTTP; turning it off ends the current recording at once:
 
 ```shell
