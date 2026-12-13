@@ -221,15 +221,19 @@ On devices without touch input, the web client SHALL let the browser's own input
 - **THEN** `windows` contains an entry with title `終端機` and `active` is its id
 
 ### Requirement: MCP endpoint
-`POST /api/mcp` SHALL implement the MCP Streamable HTTP transport without sessions: each request carries one JSON-RPC 2.0 message; requests get an `application/json` response, notifications get 202 with no body, and `GET` gets 405. It SHALL support `initialize`, `ping`, `tools/list` and `tools/call` with the tools `screenshot`, `click`, `move`, `drag`, `scroll`, `key`, `type` and `list_windows`, which behave like the HTTP API. `screenshot` SHALL return an image content item and a text item with the screen size. Tool failures SHALL be returned as results with `isError: true`; unknown methods as JSON-RPC error -32601.
+`POST /api/mcp` SHALL implement the MCP Streamable HTTP transport without sessions: each request carries one JSON-RPC 2.0 message; requests get an `application/json` response, notifications get 202 with no body, and `GET` gets 405. It SHALL support `initialize`, `ping`, `tools/list` and `tools/call` with the tools `screenshot`, `click`, `move`, `drag`, `scroll`, `key`, `type`, `list_windows` and `wait`, which behave like the HTTP API. `screenshot` SHALL return an image content item and a text item with the screen size. `wait` SHALL return a text item with the answer, structured content with the same fields, and an image content item when a screenshot was asked for. Tool failures SHALL be returned as results with `isError: true`; unknown methods as JSON-RPC error -32601.
 
 #### Scenario: Tool discovery
 - **WHEN** an MCP client sends `initialize` and then `tools/list`
-- **THEN** the result lists the eight tools with JSON Schema input schemas
+- **THEN** the result lists the nine tools with JSON Schema input schemas
 
 #### Scenario: Screenshot tool
 - **WHEN** an MCP client calls `screenshot` with `{"max_width":1024}`
 - **THEN** the result holds a PNG image at most 1024 pixels wide and the text `screen 1920x1080` for a 1920x1080 screen
+
+#### Scenario: Wait tool
+- **WHEN** an MCP client calls `wait` with `{"until":"change","since":"now","timeout_ms":1000}` on an idle desktop
+- **THEN** the result says `timed_out` true and holds no image
 
 ### Requirement: File upload API
 `POST /api/upload?name=N` SHALL store the request body as a file in the desktop user's home directory and return `{"code":200,"data":{"name":S}}`, where `S` is the stored file name. When a file named `N` exists, the gateway SHALL store the body under the first free name of the form `stem (k).ext` (k = 1, 2, ...) and SHALL never overwrite an existing file. The file SHALL appear under its final name only after the whole body was received, owned by the desktop user with mode 0644. The request SHALL be refused with 400 when `N` is missing, empty, `.` or `..`, contains `/` or NUL, or is longer than 255 bytes; with 415 when `Content-Type` is not `application/octet-stream`; and with 403 when a `Sec-Fetch-Site` header is present and is neither `same-origin` nor `none`. The body size SHALL not be limited by the gateway. The endpoint SHALL be subject to the web password and `RELATIVE_URL_ROOT` like the other API paths.
@@ -515,3 +519,402 @@ The Browser API paths, under `/api/browser` and at the root, SHALL also accept t
 #### Scenario: Other paths
 - **WHEN** a client requests `/api/state?token=secret` with no other credentials
 - **THEN** the answer is 401
+
+### Requirement: Agent activity in the state API
+`GET /api/state` SHALL carry `data.agentPaused` (bool) and `data.agentAction`, which is `null` until an agent acts and then `{"seq":N,"text":T,"x":X,"y":Y,"click":bool,"agoMs":MS}`. `seq` SHALL grow with every recorded action, `text` SHALL be a short English summary of the last action in the request (typed text SHALL be summarized as a character count, never shown), `x` and `y` SHALL be the agent's last known pointer position in screen pixels or `null` when no agent action has placed the pointer, `click` SHALL be true when the request pressed a mouse button, and `agoMs` SHALL be the milliseconds since the action. Actions from `/api/input`, the MCP input tools and agent calls to `/api/type` SHALL be recorded once they succeed. A recorded action and a change of `agentPaused` SHALL end a waiting long poll.
+
+#### Scenario: Click shows up in the state
+- **WHEN** an agent posts `{"actions":[{"type":"click","x":512,"y":300}]}` to `/api/input` while a page waits on `/api/state`
+- **THEN** the long poll answers at once with `agentAction.x` 512, `agentAction.y` 300, `agentAction.click` true and a `text` naming the click
+
+#### Scenario: Typed text stays hidden
+- **WHEN** an agent types `hunter2` through `/api/input`
+- **THEN** `agentAction.text` says 7 characters were typed and does not contain `hunter2`
+
+### Requirement: Agent activity in the web client
+The web client SHALL draw the agent's pointer over the desktop at `agentAction.x`/`y`, scaled to the shown desktop, while the last action is less than 10 seconds old, and a ripple of about half a second at the pointer for each new action with `click` true. The pointer and ripple SHALL NOT take mouse events. The dock status SHALL read "Agent working" with the last action's text while the last action is less than 10 seconds old, and "Agent paused" while paused. The dock SHALL show a "Pause agent" control once an agent has acted or while paused, and a "Resume" control in its place while paused; both SHALL use `/api/agent/pause`.
+
+The dock settings SHALL have "Pause agent when I take over", off by default and remembered by the browser. When it is on, the agent is not paused and an agent acted in the last 30 seconds, the person's pointer movement, click, scroll or key press on the desktop SHALL pause the agent. After a resume, only a newer agent action SHALL let the person's input pause it again.
+
+#### Scenario: Watching the agent click
+- **WHEN** an agent clicks at 512, 300 through `/api/input` while the page is open
+- **THEN** the page shows the agent pointer and a ripple at that spot and the dock reads "Agent working" with the click
+
+#### Scenario: Pause and resume from the dock
+- **WHEN** the person clicks "Pause agent" in the dock
+- **THEN** the dock reads "Agent paused", shows "Resume", and agent input gets 423 until "Resume" is clicked
+
+#### Scenario: Take over
+- **WHEN** "Pause agent when I take over" is on, an agent clicked 5 seconds ago, and the person moves the mouse over the desktop
+- **THEN** the agent is paused and the dock reads "Agent paused"
+
+#### Scenario: Take over off by default
+- **WHEN** the setting was never changed and the person moves the mouse while an agent works
+- **THEN** the agent is not paused
+
+### Requirement: Wait API
+`POST /api/wait`, part of the agent API, SHALL accept a JSON object with `until` of `change` or `idle`, `timeout_ms` (default 10000, 1 to 60000), `idle_ms` (default 1000, 100 or more and below `timeout_ms`, only for `idle`), `since` of `screenshot` or `now` (default `screenshot`, only for `change`), an optional `region` of `x`, `y`, `width`, `height` in screen pixels, `screenshot` (default false) and optional `max_width` and `max_height` for that picture. Invalid requests SHALL get 400 with an error message.
+
+With `until: "change"` the call SHALL return as soon as the screen, or the region, differs from the reference: the last screenshot the agent API returned when `since` is `screenshot` and there was one of the current screen size, otherwise the screen at the start of the call. With `until: "idle"` the call SHALL return once the screen, or the region, has not changed for `idle_ms`. Otherwise it SHALL return at `timeout_ms`.
+
+The answer SHALL be `{"code":200,"data":{...}}` with `timed_out`, `changed` (whether a change was seen), `elapsed_ms`, `screen_width` and `screen_height`, and with `screenshot: true` also `image` (a base64 PNG) with its `width` and `height`. A screenshot returned this way or through `screenshot` SHALL become the reference for the next `change`.
+
+Changes SHALL be detected from the damage the display server reports, not by reading the screen in a loop, where the display server supports it. A change SHALL be measured on 8x8 pixel cells of gray values, so that a blinking text cursor or a changing clock does not count as a change of the whole screen.
+
+#### Scenario: Page settles
+- **WHEN** an agent opens a page in Chromium and posts `{"until":"idle","idle_ms":1000,"timeout_ms":15000}`
+- **THEN** the answer comes after the page stopped changing for one second, with `timed_out` false
+
+#### Scenario: Nothing happens
+- **WHEN** the desktop is idle and an agent posts `{"until":"change","since":"now","timeout_ms":2000}`
+- **THEN** the answer comes after about two seconds with `timed_out` true and `changed` false
+
+#### Scenario: Dialog after a screenshot
+- **WHEN** an agent took a screenshot, then a dialog opened, then the agent posts `{"until":"change"}`
+- **THEN** the answer comes at once with `timed_out` false
+
+#### Scenario: Blinking cursor
+- **WHEN** a terminal with a blinking cursor is the only thing moving and an agent posts `{"until":"idle","idle_ms":500}`
+- **THEN** the answer comes after about half a second with `timed_out` false
+
+#### Scenario: Agent API off
+- **WHEN** `AGENT_API=false` and a client posts to `/api/wait`
+- **THEN** the answer is 404
+
+### Requirement: MCP command tool
+The MCP endpoint SHALL offer a tool `exec` with arguments `command` (string, required) and `timeout_ms` (integer, default 30000, at most 600000). It SHALL run `sh -c <command>` as the desktop user, in a new session and process group, with the desktop user's home as working directory, no standard input, and the environment of the desktop's programs: `HOME`, `USER`, `XDG_RUNTIME_DIR`, `DISPLAY` and in the Wayland flavors `WAYLAND_DISPLAY` and the session bus. The result SHALL carry the exit code, stdout and stderr as text, each limited to its first 64 KiB with a flag that says whether it was cut, and whether the command timed out. When the shell has not exited by the timeout `vncd` SHALL kill its process group and return what it collected with `isError: true`. Once the shell exits the result SHALL be returned without waiting more than a short moment for output from processes it left in the background.
+
+#### Scenario: Who runs the command
+- **WHEN** the container runs with `USER=doro` and an MCP client calls `exec` with `{"command":"id -un; pwd"}`
+- **THEN** the result has exit code 0 and stdout `doro\n/home/doro\n`
+
+#### Scenario: Large output
+- **WHEN** a command writes 100 KiB to stdout
+- **THEN** stdout holds the first 64 KiB and is marked as truncated
+
+#### Scenario: Timeout
+- **WHEN** an MCP client calls `exec` with `{"command":"sleep 100","timeout_ms":500}`
+- **THEN** the result comes back after about half a second with `isError: true`, marked as timed out, and the `sleep` process is gone
+
+#### Scenario: Program left running
+- **WHEN** an MCP client calls `exec` with `{"command":"mousepad &"}`
+- **THEN** the result comes back at once and the window stays open
+
+### Requirement: MCP file tools
+The MCP endpoint SHALL offer `read_file {"path", "encoding"}` and `write_file {"path", "content", "encoding"}`, where `encoding` is `text` (UTF-8, the default) or `base64`. A relative `path` SHALL be taken from the desktop user's home. A path that is not inside the home, also after following symlinks, SHALL be refused. Files larger than 8 MiB SHALL be refused for reading and writing. `read_file` with `text` SHALL fail on content that is not UTF-8 and say to use `base64`. `write_file` SHALL create missing parent directories and replace an existing file. Files and directories SHALL be accessed with the desktop user's file system identity, so files it creates belong to that user and files that user cannot read or write are refused.
+
+#### Scenario: Round trip
+- **WHEN** an MCP client calls `write_file` with `{"path":"a/b.bin","content":"AAEC","encoding":"base64"}` and then `read_file` with `{"path":"a/b.bin","encoding":"base64"}`
+- **THEN** the second result holds `AAEC` and `~/a/b.bin` belongs to the desktop user
+
+#### Scenario: Outside the home
+- **WHEN** an MCP client calls `read_file` with `{"path":"/etc/shadow"}`, or with a path in the home that is a symlink to `/etc/shadow`
+- **THEN** the result has `isError: true` and nothing is read
+
+### Requirement: MCP clipboard tools
+The MCP endpoint SHALL offer `clipboard_get`, which returns the desktop clipboard as text, and `clipboard_set {"text"}`, which makes `text` the desktop clipboard in every flavor, as text pasted from a browser does, and shows it to connected browsers. Text over 1 MiB SHALL be refused.
+
+#### Scenario: Set then paste on the desktop
+- **WHEN** an MCP client calls `clipboard_set` with `{"text":"你好"}` and then a desktop program reads the clipboard, such as `wl-paste` on labwc or `xclip -o -selection clipboard` on X11
+- **THEN** it reads `你好`
+
+#### Scenario: Copied on the desktop
+- **WHEN** a desktop program copies `hello` and an MCP client calls `clipboard_get`
+- **THEN** the result is `hello`
+
+### Requirement: Pause covers the desktop-changing MCP tools
+While the user has paused the agent, `exec`, `write_file` and `clipboard_set` SHALL do nothing and answer the same tool error as the MCP input tools, starting with "Paused by the user". `read_file` and `clipboard_get` SHALL keep working, like screenshots and the window list.
+
+#### Scenario: Paused
+- **WHEN** the agent is paused and an MCP client calls `exec`, `write_file` or `clipboard_set`
+- **THEN** the result has `isError: true`, its text starts with "Paused by the user", and the command does not run, the file is not written and the clipboard keeps its text
+
+#### Scenario: Reading while paused
+- **WHEN** the agent is paused and an MCP client calls `read_file` or `clipboard_get`
+- **THEN** the result is the same as when not paused
+
+### Requirement: Recording mode in the state API
+`GET /api/state` SHALL carry `data.config.recordMode`, the current recording mode, `off`, `agent` or `all`. A change of the mode through `/api/record` SHALL end a waiting long poll.
+
+#### Scenario: Recording mode
+- **WHEN** a client waits on `/api/state?id=<current id>` and someone puts `{"mode":"off"}` to `/api/record`
+- **THEN** the wait ends with a new id and `config.recordMode` is `off`
+
+### Requirement: Recording switch
+`GET /api/record` SHALL return `{"code":200,"data":{"mode":M}}` with the current recording mode. `PUT /api/record` with `{"mode":M}`, `M` being `off`, `agent` or `all`, SHALL change the mode at once, in memory, and answer like `GET`; `RECORD` only gives the mode at start. Turning recording off SHALL close an open window: its sampling stops and the inputs not yet attached to a frame are stored in a settled record without a frame. Both SHALL be served whether or not `AGENT_API` is on, SHALL be subject to the web password and `RELATIVE_URL_ROOT` like the other API paths, and `PUT` SHALL refuse with 403 a request whose `Sec-Fetch-Site` is neither `same-origin` nor `none`, with 415 a body that is not `application/json`, and with 400 an unknown mode. No MCP tool SHALL change the mode, so an agent cannot turn off the record of its own actions.
+
+#### Scenario: Turning recording off during a window
+- **WHEN** an agent clicks and, while the window is open, a client puts `{"mode":"off"}` to `/api/record`
+- **THEN** `/api/actions` reports `recording` false and `mode` `off`, the click is listed in a settled record, and later agent input adds no records
+
+#### Scenario: Turning recording on
+- **WHEN** a container started with `RECORD=off` gets `PUT /api/record` with `{"mode":"agent"}`
+- **THEN** the next agent input is recorded
+
+#### Scenario: Unknown mode
+- **WHEN** a client puts `{"mode":"sometimes"}`
+- **THEN** the response is 400 and the mode is unchanged
+
+### Requirement: Action recording
+The gateway SHALL record the screen around input according to `RECORD`: `off` records nothing, `agent` (the default) opens recording windows on agent input only, `all` also on the person's input. Agent input is `POST /api/input`, the MCP input tools, the MCP tools `exec`, `write_file` and `clipboard_set`, and agent calls to `POST /api/type`; person input is key presses, mouse button presses and wheel turns on `/websockify`, and `POST /api/type` from the web client's input method bridge. Pointer motion alone SHALL NOT be recorded.
+
+Input that arrives while no window is open SHALL open one; the frame captured before agent input is performed SHALL be kept as the window's first frame. A window SHALL stay open `RECORD_AFTER_MS` (default 5000) after the last input that may open windows; such input extends it. While a window is open the screen SHALL be sampled every `RECORD_INTERVAL_MS` (default 500) and a sample SHALL be kept only when more than `RECORD_THRESHOLD` percent (default 0.1) of the pixels of its downscaled grayscale picture differ from the last kept frame. The sample taken when the window closes SHALL always be kept and marked settled.
+
+Each kept frame SHALL record its sequence number, time, the inputs since the previous kept frame with who did each (`agent` or `person`), and the `note` given with the input. Typed text, `exec` commands and `clipboard_set` text SHALL be stored only when `RECORD_TEXT` is true; otherwise only their number of characters. A `write_file` input SHALL hold the path and the number of bytes written, never the content. A tool call refused for invalid arguments or while the agent is paused SHALL NOT be recorded. Browser API clients connecting and disconnecting SHALL be recorded as records without a frame. Records SHALL be kept in memory, at most 500 records and 64 MiB of frames, dropping the oldest; when `ACTION_LOG_DIR` is set each record SHALL also be written there as `<seq>.json` and its frame as `<seq>.jpg`. An invalid `RECORD`, `RECORD_AFTER_MS`, `RECORD_INTERVAL_MS`, `RECORD_THRESHOLD` or `RECORD_TEXT` SHALL stop the start with an error naming the variable.
+
+#### Scenario: Agent click
+- **WHEN** an agent posts a click on a desktop icon with `"note":"open the terminal"` and a terminal window appears 1 second later
+- **THEN** `/api/actions` lists a frame without inputs from before the click, a frame showing the terminal whose inputs hold the click with `who` `agent` and the note, and a settled frame about 5 seconds after the click
+
+#### Scenario: Unchanged screen
+- **WHEN** an agent moves the pointer over an empty part of the desktop and nothing else changes
+- **THEN** the window keeps only the before frame and the settled frame
+
+#### Scenario: Typed text is not stored by default
+- **WHEN** an agent types `secret` with `RECORD_TEXT` unset
+- **THEN** the record's input is `{"action":"type","chars":6}` and holds no `secret`
+
+#### Scenario: MCP exec
+- **WHEN** an MCP client calls `exec` with `{"command":"xdg-open notes.txt"}` and `RECORD_TEXT` unset
+- **THEN** a window opens and its records list `{"action":"exec","chars":18}` with `who` `agent`, without the command
+
+#### Scenario: MCP write_file
+- **WHEN** an MCP client writes `secret` to `notes.txt` with `RECORD_TEXT=true`
+- **THEN** the recorded input is `{"action":"write_file","path":"notes.txt","bytes":6}`
+
+#### Scenario: Person input with the default mode
+- **WHEN** `RECORD` is unset and the person clicks in the web client while no window is open
+- **THEN** no record is added
+
+#### Scenario: Person input with RECORD=all
+- **WHEN** `RECORD=all` and the person presses Return in the web client
+- **THEN** a window opens and its records list a `key` input `Return` with `who` `person`
+
+#### Scenario: Recording off
+- **WHEN** `RECORD=off` and an agent clicks
+- **THEN** `/api/actions` lists no records and no screen is captured
+
+#### Scenario: Log directory
+- **WHEN** `ACTION_LOG_DIR=/var/log/actions` and an agent clicks
+- **THEN** that directory holds `<seq>.json` for each record and `<seq>.jpg` for each kept frame
+
+### Requirement: Actions API
+`GET /api/actions` SHALL return `{"code":200,"data":{"mode":M,"recording":R,"records":[...]}}` with the records in the buffer oldest first; with `since=N` only those with `seq` greater than `N`. Each record SHALL have `seq`, `time` (Unix milliseconds), `kind` (`before`, `change`, `settled` or `event`), `inputs`, and for frames `width`, `height` and `changed` (percent). `GET /api/actions/<seq>.jpg` SHALL return that frame as `image/jpeg`, or 404 when there is none. Both SHALL be served whether or not `AGENT_API` is on and SHALL be subject to the web password and `RELATIVE_URL_ROOT` like the other API paths.
+
+#### Scenario: Incremental listing
+- **WHEN** a client has seen records up to 12 and requests `/api/actions?since=12`
+- **THEN** only records 13 and later are returned
+
+#### Scenario: Password
+- **WHEN** `WEB_PASSWORD` is set and a client requests `/api/actions` without credentials
+- **THEN** the response is 401
+
+### Requirement: Input notes
+`POST /api/input` SHALL accept an optional string `note` next to `actions`, and every MCP tool SHALL accept an optional string argument `note`. The note SHALL NOT change what the input does and SHALL be stored with the recorded inputs of that request.
+
+#### Scenario: Note through MCP
+- **WHEN** an MCP client calls `click` with `{"x":10,"y":10,"note":"focus the editor"}`
+- **THEN** the click is performed and its recorded input carries the note `focus the editor`
+
+### Requirement: Activity panel
+The dock SHALL have an "Activity" control that opens a popover with the recorded actions, newest first, each with a thumbnail of its frame, its time, who acted, its inputs and note. While open the popover SHALL show new records within 2 seconds. Clicking a thumbnail SHALL open the full frame. The popover SHALL have a control showing the recording mode, `off`, `agent` or `all`, that changes it through `PUT /api/record`, and SHALL follow changes made elsewhere. When recording is off the popover SHALL say so.
+
+#### Scenario: Watching an agent
+- **WHEN** the Activity popover is open and an agent clicks through `/api/input`
+- **THEN** within a few seconds the popover shows the new frames with the click and `agent`
+
+### Requirement: Desktop mode
+`MODE` SHALL be `person` or `agent`, default `person`; any other value SHALL stop vncd with an error naming `MODE`. It SHALL only pick defaults: when `RECORD` is unset, recording SHALL default to `off` in `MODE=person` and `agent` in `MODE=agent`; when `TOP_BAR` is unset, the top bar SHALL default to none in `MODE=person` and `control,recording,activity` in `MODE=agent`. An explicit `RECORD` or `TOP_BAR` SHALL win in either mode. `MODE` SHALL NOT change `AGENT_API`. `GET /api/state` SHALL carry `data.config.mode` and `data.config.topBar`, the top bar value in effect or `null`.
+
+#### Scenario: Person by default
+- **WHEN** vncd starts without `MODE`, `RECORD` or `TOP_BAR`
+- **THEN** `config.mode` is `person`, `config.topBar` is `null`, recording is off, and the agent API is served as `AGENT_API` says
+
+#### Scenario: Agent defaults
+- **WHEN** vncd starts with `MODE=agent` and without `RECORD` or `TOP_BAR`
+- **THEN** `config.topBar` is `control,recording,activity` and agent input is recorded
+
+#### Scenario: Explicit settings win
+- **WHEN** vncd starts with `MODE=agent`, `RECORD=off` and `TOP_BAR=none`
+- **THEN** nothing is recorded and `config.topBar` is `none`
+
+### Requirement: Control state
+In `MODE=agent` vncd SHALL hold one control state in memory, `agent` or `person`, and SHALL start as `agent`. In `MODE=person` there SHALL be no control state: `/api/control` SHALL answer 404, `data.control` SHALL be `null`, and agent input SHALL never be refused for it. While it is `person`, `POST /api/input`, `POST /api/type` without `X-Vncd-Client: page`, and the MCP tools `click`, `move`, `drag`, `scroll`, `key`, `type`, `exec`, `write_file` and `clipboard_set` SHALL do nothing; the HTTP endpoints SHALL answer `423` with `{"code":423,"errorMessage":"Taken over by the user"}` and the MCP tools SHALL return a result with `isError: true` whose text starts with `Taken over by the user`. `/api/screenshot`, `/api/wait`, `/api/windows` and the MCP tools that only read SHALL keep working. The Browser API under `/api/browser` SHALL NOT be refused for it.
+
+In `MODE=agent`, `GET /api/control` SHALL answer `{"code":200,"data":{"by":B}}`. `PUT /api/control` with `{"by":"person"}` or `{"by":"agent"}` SHALL set the state and answer the same. Both SHALL be served whether or not `AGENT_API` is enabled and SHALL be subject to the web password and `RELATIVE_URL_ROOT`. `PUT` SHALL refuse with 403 a request whose `Sec-Fetch-Site` is neither `same-origin` nor `none`, with 415 a body that is not `application/json`, and with 400 a body without a known `by`. No MCP tool SHALL read or change the state. `GET /api/state` SHALL carry `data.control` (`agent` or `person`), and a change SHALL end a waiting long poll.
+
+#### Scenario: Start in agent mode
+- **WHEN** vncd starts with `MODE=agent`
+- **THEN** `GET /api/control` answers `by` `agent` and agent input is served
+
+#### Scenario: Person mode has no control state
+- **WHEN** vncd starts with `MODE=person` and a client sends `PUT /api/control {"by":"person"}`
+- **THEN** the response is 404 and agent input is still served
+
+#### Scenario: Taken over
+- **WHEN** the page sends `PUT /api/control {"by":"person"}` and an agent posts a click to `/api/input`
+- **THEN** the response is 423 with `Taken over by the user`, nothing is clicked, and `/api/screenshot` still answers 200
+
+#### Scenario: Taken over over MCP
+- **WHEN** the state is `person` and an MCP client calls `exec`
+- **THEN** the result has `isError: true` with text starting `Taken over by the user`, and nothing runs
+
+#### Scenario: Browser API while taken over
+- **WHEN** the state is `person` and an agent uses the Browser API
+- **THEN** the request is served as usual
+
+#### Scenario: Handed back
+- **WHEN** the page sends `PUT /api/control {"by":"agent"}` and the agent posts the click again
+- **THEN** the response is 200 and the click is performed
+
+#### Scenario: Bad value
+- **WHEN** a client sends `PUT /api/control {"by":"robot"}`
+- **THEN** the response is 400 and the state does not change
+
+#### Scenario: No MCP tool
+- **WHEN** an MCP client lists the tools
+- **THEN** no tool reads or sets the control state
+
+### Requirement: Taking over and handing back in the web client
+In `MODE=agent`, while the state is `agent`, the person's first trusted button press, wheel or key press on the desktop in the web client, any key including a lone modifier such as Shift or Ctrl, SHALL send `PUT /api/control {"by":"person"}` at once, with no prompt; pointer movement alone SHALL NOT. Input on the bar or the dock SHALL NOT take over. Text that the input method bridge sends to `/api/type` with `X-Vncd-Client: page` SHALL set the state to `person` in vncd before it is typed. In `MODE=person` the web client SHALL neither take over nor show "Take over" or "Hand back". Handing back SHALL only happen from the UI: the dock and the bar SHALL show "Hand back" while the state is `person`, which sends `PUT /api/control {"by":"agent"}`, and "Take over" while it is `agent`, which sends `{"by":"person"}`. The dock SHALL read "Taken over" while the state is `person`.
+
+#### Scenario: Click on the desktop
+- **WHEN** the state is `agent` and the person clicks on the desktop
+- **THEN** the state becomes `person` and the agent's next input gets 423
+
+#### Scenario: Moving the mouse does not take over
+- **WHEN** the state is `agent` and the person only moves the mouse over the desktop
+- **THEN** the state stays `agent`
+
+#### Scenario: A lone modifier key takes over
+- **WHEN** the state is `agent` and the person presses only Shift with the desktop focused
+- **THEN** the state becomes `person`
+
+#### Scenario: Typing through the input method bridge
+- **WHEN** the state is `agent` and the page posts text to `/api/type` with `X-Vncd-Client: page`
+- **THEN** the text is typed and the state becomes `person`
+
+#### Scenario: Hand back
+- **WHEN** the state is `person` and the person clicks "Hand back"
+- **THEN** the state becomes `agent`
+
+### Requirement: Recording in the state API
+`GET /api/state` SHALL carry `data.recording`, true while the action recorder has a recording window open. A window opening or closing SHALL end a waiting long poll.
+
+#### Scenario: Agent input is recorded
+- **WHEN** recording is on for agent input and an agent clicks
+- **THEN** `/api/state` reports `recording` true until the window closes, and false after
+
+### Requirement: Top bar
+The web client SHALL show a top bar above the desktop when the page URL has a `bar` parameter, or else when `data.config.topBar` is set; the URL SHALL win. The value SHALL list item names separated by commas: `control` (who is in control, with "Take over" or "Hand back"; only in `MODE=agent`, dropped in `MODE=person`), `recording` (a dot lit while `recording` is true), `activity` (the last agent action and a button that opens the Activity panel), `keys` (the dock's extra keys: Ctrl, Alt, Win, Tab, Esc, Ctrl+Alt+Del), `clipboard`, `resize` (fit the desktop to the window, shown only where noVNC offers it), `fullscreen`, `settings` (the dock's settings: scaling, quality, view only) and `logout` (only with a web password). The bar SHALL show exactly the chosen items. `all` SHALL show every item that applies, unknown names SHALL be ignored, and `none` SHALL show neither bar nor dock. Every item SHALL have a tooltip saying what it shows or does. While a bar or `none` is chosen the dock SHALL NOT show; the agent pointer overlay and taking over SHALL still work. With no bar chosen the dock SHALL show as before. The desktop SHALL fit in the space below the bar. A popover the bar opens SHALL show right under the bar's button that opened it, kept inside the page; popovers opened from the dock SHALL keep their place. Inside an `<iframe>` the bar SHALL be compact.
+
+#### Scenario: Agent mode default
+- **WHEN** vncd runs with `MODE=agent` and the page is opened without `bar`
+- **THEN** the bar shows control, recording and activity, and the dock does not show
+
+#### Scenario: Person mode default
+- **WHEN** vncd runs with `MODE=person` and the page is opened without `bar`
+- **THEN** the dock shows without "Take over", and no bar shows
+
+#### Scenario: Every item in person mode
+- **WHEN** vncd runs with `MODE=person` and the page is opened with `?bar=all`
+- **THEN** the bar shows recording, activity, keys, clipboard, resize where it applies, fullscreen, settings, and logout when a web password is set, but not control
+
+#### Scenario: Dock functions from the bar
+- **WHEN** the page is opened with `?bar=all` and the person clicks `keys`, then `settings`
+- **THEN** the dock's Extra keys popover opens, then its Settings popover, while the dock itself stays hidden
+
+#### Scenario: Popover under its button
+- **WHEN** the bar shows `keys`, `clipboard`, `activity` and `settings` and the person clicks one of them
+- **THEN** its popover opens right under that button, left-aligned with it, or right-aligned with it when it would not fit to the button's right, and wholly inside the page
+
+#### Scenario: Dock popovers unchanged
+- **WHEN** no bar is chosen and the person opens a popover from the dock
+- **THEN** it opens under the dock as before
+
+#### Scenario: A bar without control
+- **WHEN** vncd runs with `MODE=agent`, the page is opened with `?bar=activity`, and the person clicks on the desktop
+- **THEN** the state becomes `person`, the bar shows no "Hand back", and the state returns to `agent` only through `deskduet:handback` or `PUT /api/control {"by":"agent"}`
+
+#### Scenario: Tooltips
+- **WHEN** the person points at a bar item
+- **THEN** a tooltip says what it shows or does
+
+#### Scenario: No controls at all
+- **WHEN** the page is opened with `?bar=none`
+- **THEN** neither the bar nor the dock shows
+
+### Requirement: Top bar postMessage interface
+The web client page SHALL accept messages from its parent window only. In `MODE=agent`, `{"type":"deskduet:takeover"}` and `{"type":"deskduet:handback"}` SHALL set the state as "Take over" and "Hand back" do; in `MODE=person` they SHALL be ignored. `{"type":"deskduet:get"}` SHALL be answered with `{"type":"deskduet:state","mode":M,"by":B,"recording":R,"agentAction":A}`, where `by` is `null` in `MODE=person`. After a parent sent a message, every change of these values SHALL be posted to it as `deskduet:state`, addressed to the origin of its last message and never to `*`.
+
+#### Scenario: Host takes over
+- **WHEN** the host page posts `{"type":"deskduet:takeover"}` to the DeskDuet frame
+- **THEN** the state becomes `person` and the host receives `deskduet:state` with `by` `person`
+
+#### Scenario: Host is told about a take over
+- **WHEN** the host has asked for the state and the person clicks on the desktop
+- **THEN** the host receives `deskduet:state` with `by` `person`
+
+### Requirement: Agent pointer only while the agent is in control
+The web client SHALL draw the agent's pointer and its "Agent" label only while the agent is working and the person has not taken over. While the control state is `person` the pointer SHALL NOT show, even where the agent last clicked.
+
+#### Scenario: Pointer hidden after a take over
+- **WHEN** the agent clicked at a point and the person then takes over
+- **THEN** the agent pointer and its label disappear
+
+#### Scenario: Pointer back after hand back
+- **WHEN** the person hands back and the agent acts again
+- **THEN** the agent pointer shows where the agent acted
+
+### Requirement: Agent action for tools without input
+The MCP tools `exec`, `write_file` and `clipboard_set` SHALL each set `data.agentAction` in `/api/state`, ending a waiting long poll, with text that never holds the command, the file's content or the clipboard text: "Ran a command", "Wrote <file name>" with the path's last component only, and "Set the clipboard". A tool refused because the person took over SHALL NOT change it. The agent pointer position SHALL be kept.
+
+#### Scenario: A command
+- **WHEN** an agent calls `exec` with `cat secret`
+- **THEN** `agentAction.text` is `Ran a command`
+
+#### Scenario: A file
+- **WHEN** an agent calls `write_file` with path `docs/notes.txt`
+- **THEN** `agentAction.text` is `Wrote notes.txt`
+
+#### Scenario: Refused while taken over
+- **WHEN** the person has taken over and an agent calls `clipboard_set`
+- **THEN** `agentAction` does not change
+
+### Requirement: Activity panel in the web client
+The Activity panel SHALL label its recording choices Off, Agent and All, where All is `RECORD=all`, with a tooltip on each saying what it records. It SHALL show at most the 20 newest records, newest first. It SHALL open scrolled to the newest record and, while the list is scrolled to the top, keep the newest in view as records arrive. A click on a record's picture SHALL show it full size over the desktop in the same page, without leaving the page; a click or Escape SHALL close it, and that Escape SHALL NOT reach the desktop or take over.
+
+#### Scenario: Labels
+- **WHEN** the person opens the Activity panel
+- **THEN** the choices read Off, Agent and All, and All's tooltip says it records the person's clicks and keys too
+
+#### Scenario: Twenty records
+- **WHEN** more than 20 records exist and the panel opens
+- **THEN** it lists the 20 newest
+
+#### Scenario: Opens at the newest
+- **WHEN** the panel opens and new records arrive while it is scrolled to the top
+- **THEN** the newest record stays in view at the top
+
+#### Scenario: Picture in the page
+- **WHEN** the person clicks a record's picture
+- **THEN** the picture shows full size over the desktop, the desktop page stays loaded, and Escape closes it
+
+### Requirement: Waiting for a new window to settle
+`wait` over MCP and `POST /api/wait` SHALL accept `change_first` (boolean, default `false`) with `until` `idle`. With it, the idle time SHALL only start counting once the screen has changed from the reference, which is the agent's last screenshot, or the screen when the call starts with `since` `now` or when there was no screenshot; `timeout_ms` SHALL still apply, and a wait that saw no change SHALL answer `timed_out` true and `changed` false. Without it `until` `idle` SHALL behave as before, returning on a screen that stays still for `idle_ms`. `change_first` with `until` `change` SHALL be refused with 400, and `since` with `until` `idle` SHALL be accepted only with `change_first`. The descriptions of the MCP `wait` and `exec` tools SHALL tell agents to wait with `until` `idle` and `change_first` after launching an app or opening a page.
+
+#### Scenario: A browser opened by exec
+- **WHEN** an agent calls `exec` with `xdg-open https://example.com` and right after it `wait` with `until` `idle` and `change_first` true
+- **THEN** the wait returns only after the browser window was drawn and stayed still for `idle_ms`, with `changed` true
+
+#### Scenario: Default idle unchanged
+- **WHEN** the screen stays still and an agent waits with `until` `idle` and no `change_first`
+- **THEN** the wait returns after `idle_ms` with `changed` false
+
+#### Scenario: No change comes
+- **WHEN** an agent waits with `until` `idle`, `change_first` true and `timeout_ms` 2000 and the screen never changes
+- **THEN** the wait returns after 2000 ms with `timed_out` true and `changed` false
+
+#### Scenario: Wrong use
+- **WHEN** an agent waits with `until` `change` and `change_first` true
+- **THEN** the request is refused as a bad request
