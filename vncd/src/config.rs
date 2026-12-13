@@ -124,6 +124,12 @@ pub struct Config {
     /// `AGENT_API`, on unless set false: serve screenshots, input
     /// injection, the window list, the MCP endpoint and the Browser API.
     pub agent_api: bool,
+    /// `MODE`: `person`, the default, or `agent`; it picks the defaults of
+    /// `RECORD` and `TOP_BAR` and whether the person can take over.
+    pub mode: crate::control::Mode,
+    /// The top bar's items for every page, `none` for no bar and no dock,
+    /// `None` for the dock: `TOP_BAR`, or else `MODE`'s default.
+    pub top_bar: Option<String>,
     /// `RECORD*` and `ACTION_LOG_DIR`: action recording.
     pub record: crate::record::Settings,
 }
@@ -173,6 +179,10 @@ impl Config {
             .map(|v| v.trim_matches('/').to_string())
             .filter(|v| !v.is_empty());
 
+        let mode = get("MODE")
+            .map(|v| crate::control::Mode::parse(&v))
+            .transpose()?
+            .unwrap_or(crate::control::Mode::Person);
         let web_password = get("WEB_PASSWORD");
         if web_password.is_none() && get("HTTP_PASSWORD").is_some() {
             bail!(
@@ -209,7 +219,18 @@ impl Config {
                 .map(|v| parse_bool("AGENT_API", &v))
                 .transpose()?
                 .unwrap_or(true),
-            record: crate::record::Settings::parse(get)?,
+            top_bar: get("TOP_BAR")
+                .map(|v| v.trim().to_string())
+                .filter(|v| !v.is_empty())
+                .or_else(|| mode.default_top_bar().map(String::from)),
+            record: {
+                let mut r = crate::record::Settings::parse(get)?;
+                if get("RECORD").is_none() {
+                    r.mode = mode.default_record();
+                }
+                r
+            },
+            mode,
             user,
             home,
         })
@@ -365,6 +386,40 @@ mod tests {
             e.contains("xfce4") && e.contains("gnome") && e.contains("labwc"),
             "{e}"
         );
+    }
+
+    #[test]
+    fn mode_picks_defaults() {
+        use crate::control::Mode;
+        use crate::record::Mode as Record;
+        let c = cfg(&[]).unwrap();
+        assert_eq!(c.mode, Mode::Person, "person by default");
+        assert_eq!(c.top_bar, None);
+        assert_eq!(c.record.mode, Record::Off);
+        assert!(c.agent_api, "MODE does not touch AGENT_API");
+
+        let c = cfg(&[("MODE", "agent")]).unwrap();
+        assert_eq!(c.mode, Mode::Agent);
+        assert_eq!(c.top_bar.as_deref(), Some("control,recording,activity"));
+        assert_eq!(c.record.mode, Record::Agent);
+        assert!(c.agent_api);
+        assert!(
+            !cfg(&[("MODE", "agent"), ("AGENT_API", "false")])
+                .unwrap()
+                .agent_api
+        );
+
+        // Explicit settings win in either mode.
+        let c = cfg(&[("MODE", "agent"), ("RECORD", "off"), ("TOP_BAR", "none")]).unwrap();
+        assert_eq!(c.record.mode, Record::Off);
+        assert_eq!(c.top_bar.as_deref(), Some("none"));
+        let c = cfg(&[("RECORD", "all"), ("TOP_BAR", " activity,logout ")]).unwrap();
+        assert_eq!(c.record.mode, Record::All);
+        assert_eq!(c.top_bar.as_deref(), Some("activity,logout"));
+        assert_eq!(cfg(&[("TOP_BAR", "  ")]).unwrap().top_bar, None);
+
+        let e = cfg(&[("MODE", "shared")]).unwrap_err().to_string();
+        assert!(e.contains("MODE"), "{e}");
     }
 
     #[test]

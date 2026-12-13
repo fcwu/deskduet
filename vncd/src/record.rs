@@ -621,11 +621,15 @@ struct Shot {
     thumb: Thumb,
 }
 
+/// Called when a window opens or closes.
+pub type OnChange = Box<dyn Fn() + Send + Sync>;
+
 /// Runs [`Window`] against the desktop and keeps the records.
 pub struct Recorder {
     settings: Settings,
     agent: Arc<dyn Agent>,
     inner: Mutex<Inner>,
+    on_change: std::sync::OnceLock<OnChange>,
 }
 
 impl Recorder {
@@ -643,7 +647,24 @@ impl Recorder {
             }),
             settings,
             agent,
+            on_change: std::sync::OnceLock::new(),
         })
+    }
+
+    /// Call `f` whenever a window opens or closes; set once.
+    pub fn on_change(&self, f: OnChange) {
+        let _ = self.on_change.set(f);
+    }
+
+    fn changed(&self) {
+        if let Some(f) = self.on_change.get() {
+            f();
+        }
+    }
+
+    /// A window is open: the desktop is being recorded.
+    pub fn recording(&self) -> bool {
+        self.lock().window.is_open()
     }
 
     /// The current mode; `RECORD` gives it at start.
@@ -661,8 +682,12 @@ impl Recorder {
             let abandoned = i.window.set_mode(mode);
             (was, abandoned, i.window_id)
         };
+        let closed = abandoned.is_some();
         if let Some(inputs) = abandoned.filter(|i| !i.is_empty()) {
             self.store(Record::new(Kind::Settled, id, now_ms(), inputs), None);
+        }
+        if closed {
+            self.changed();
         }
         if was != mode {
             info!("recording mode changed from {was:?} to {mode:?}");
@@ -681,14 +706,20 @@ impl Recorder {
 
     /// Note input. Returns the new window's id when it opened one.
     fn input(&self, who: Who, inputs: Vec<Input>) -> Option<u64> {
-        let mut i = self.lock();
-        match i.window.input(Instant::now(), who, inputs) {
-            Opened::New => {
-                i.window_id += 1;
-                Some(i.window_id)
+        let opened = {
+            let mut i = self.lock();
+            match i.window.input(Instant::now(), who, inputs) {
+                Opened::New => {
+                    i.window_id += 1;
+                    Some(i.window_id)
+                }
+                _ => None,
             }
-            _ => None,
+        };
+        if opened.is_some() {
+            self.changed();
         }
+        opened
     }
 
     /// Agent input, before it is performed. When it opens a window this
@@ -857,6 +888,8 @@ impl Recorder {
                 }
             }
         }
+        // The window closed, or a newer one took its place.
+        self.changed();
     }
 }
 

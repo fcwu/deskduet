@@ -11,16 +11,18 @@ use base64::Engine;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::activity::PAUSED;
 use crate::agent::{self, Action, Agent, Bounds};
+use crate::control::TAKEN_OVER;
 use crate::wait;
 
-/// Where agent input meets the person: the pause, and the record of what
-/// the agent did.
+/// Where agent input meets the person: the take over, and the record of
+/// what the agent did.
 pub trait InputGate: Send + Sync {
-    fn paused(&self) -> bool;
+    fn taken_over(&self) -> bool;
     /// Note actions that ran.
     fn acted(&self, actions: &[Action]);
+    /// Note an action that is not input, in words.
+    fn did(&self, text: String);
 }
 use crate::clipboard::{self, ClipboardHub, Origin};
 use crate::config::Config;
@@ -124,12 +126,13 @@ fn tool_list() -> Value {
         },
         {
             "name": "wait",
-            "description": "Wait for the screen instead of taking screenshots in a loop. until \"change\" returns as soon as the screen differs from the last screenshot (or, with since \"now\" or without a screenshot, from the screen when the call starts); until \"idle\" returns once the screen has not changed for idle_ms, e.g. after a page load. A blinking cursor or a clock does not count as a change. region watches part of the screen in screen pixels. The result says timed_out and changed; it holds a screenshot only with screenshot: true.",
+            "description": "Wait for the screen instead of taking screenshots in a loop. until \"change\" returns as soon as the screen differs from the last screenshot (or, with since \"now\" or without a screenshot, from the screen when the call starts); until \"idle\" returns once the screen has not changed for idle_ms, e.g. after a page load. After launching an app or opening a page, which may take a moment to start drawing, use until \"idle\" with change_first: true, so the wait does not return on the old screen before the new window shows. A blinking cursor or a clock does not count as a change. region watches part of the screen in screen pixels. The result says timed_out and changed; it holds a screenshot only with screenshot: true.",
             "inputSchema": {"type": "object", "properties": {
                 "until": {"type": "string", "enum": ["change", "idle"]},
                 "timeout_ms": {"type": "integer", "minimum": 1, "maximum": wait::MAX_TIMEOUT_MS, "default": wait::DEFAULT_TIMEOUT_MS},
                 "idle_ms": {"type": "integer", "minimum": wait::MIN_IDLE_MS, "default": wait::DEFAULT_IDLE_MS, "description": "For until idle: quiet time, below timeout_ms"},
-                "since": {"type": "string", "enum": ["screenshot", "now"], "default": "screenshot", "description": "For until change: what the screen is compared with"},
+                "change_first": {"type": "boolean", "default": false, "description": "For until idle: first wait for the screen to change, then for it to settle; timeout_ms still applies"},
+                "since": {"type": "string", "enum": ["screenshot", "now"], "default": "screenshot", "description": "For until change, or idle with change_first: what the screen is compared with"},
                 "region": {"type": "object", "properties": {
                     "x": {"type": "integer", "minimum": 0},
                     "y": {"type": "integer", "minimum": 0},
@@ -144,7 +147,7 @@ fn tool_list() -> Value {
         },
         {
             "name": "exec",
-            "description": format!("Run a shell command with sh -c as the desktop user, in their home, with the desktop's display, runtime directory and session bus. Returns the exit code, stdout and stderr, each cut after {} KiB. On timeout the command's process group is killed. Output of programs left running in the background is not waited for; start GUI programs with `prog >/dev/null 2>&1 &`.", exec::MAX_OUTPUT / 1024),
+            "description": format!("Run a shell command with sh -c as the desktop user, in their home, with the desktop's display, runtime directory and session bus. Returns the exit code, stdout and stderr, each cut after {} KiB. On timeout the command's process group is killed. Output of programs left running in the background is not waited for; start GUI programs with `prog >/dev/null 2>&1 &`, then call wait with until \"idle\" and change_first: true to see their window.", exec::MAX_OUTPUT / 1024),
             "inputSchema": {"type": "object", "properties": {
                 "command": {"type": "string"},
                 "timeout_ms": {"type": "integer", "minimum": 1, "maximum": exec::MAX_TIMEOUT.as_millis() as u64, "default": exec::DEFAULT_TIMEOUT.as_millis() as u64},
@@ -194,9 +197,9 @@ fn result(id: Value, result: Value) -> Value {
     json!({"jsonrpc": "2.0", "id": id, "result": result})
 }
 
-fn paused_error() -> Value {
+fn taken_over_error() -> Value {
     tool_error(format!(
-        "{PAUSED}. Take a screenshot to see what they did, and try again after they resume."
+        "{TAKEN_OVER}. Take a screenshot to see what they did, and try again after they hand back control."
     ))
 }
 
@@ -425,7 +428,7 @@ async fn call(state: Arc<AppState>, name: &str, args: Value) -> Option<Value> {
     let recorder = state.recorder.clone();
     // Tools that change the desktop wait for the user to resume; reads
     // keep working.
-    if gate.paused()
+    if gate.taken_over()
         && matches!(
             name,
             "click"
@@ -439,7 +442,7 @@ async fn call(state: Arc<AppState>, name: &str, args: Value) -> Option<Value> {
                 | "clipboard_set"
         )
     {
-        return Some(paused_error());
+        return Some(taken_over_error());
     }
     let (args, note) = match args {
         Value::Object(mut o) => {
@@ -460,6 +463,9 @@ async fn call(state: Arc<AppState>, name: &str, args: Value) -> Option<Value> {
         record::now_ms(),
     ) {
         recorder.agent_input(vec![input]).await;
+    }
+    if let Some(words) = crate::activity::tool_words(name, &args) {
+        gate.did(words);
     }
     match name {
         "exec" => Some(exec_tool(&state.cfg, args).await),

@@ -1,19 +1,17 @@
-//! What the agents did last and whether the person paused them, for the
-//! web client's "Agent working" line and pointer.
+//! What the agents did last, for the web client's "Agent working" line and
+//! pointer. Who controls the desktop is in `control.rs`.
 
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
 use serde::Serialize;
 
 use crate::agent::{Action, Button};
 
-/// The answer to agent input while the person has paused the agents.
-pub const PAUSED: &str = "Paused by the user";
-
 /// Longest key chord kept in a summary.
 const MAX_KEYS_CHARS: usize = 40;
+/// Longest file name kept in a summary.
+const MAX_NAME_CHARS: usize = 40;
 
 /// One request's worth of agent input, as the web client shows it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -102,6 +100,35 @@ fn words(action: &Action) -> String {
     }
 }
 
+fn cut(s: &str, max: usize) -> String {
+    let mut c: String = s.chars().take(max).collect();
+    if s.chars().count() > max {
+        c.push('…');
+    }
+    c
+}
+
+/// The last action for an MCP tool that changes the desktop without
+/// input: `exec`, `write_file` and `clipboard_set`. The command, the
+/// file's content and the clipboard text are never shown; a file shows
+/// its name only. `None` for other tools.
+pub fn tool_words(name: &str, args: &serde_json::Value) -> Option<String> {
+    match name {
+        "exec" => Some("Ran a command".into()),
+        "clipboard_set" => Some("Set the clipboard".into()),
+        "write_file" => {
+            let path = args.get("path").and_then(|p| p.as_str()).unwrap_or("");
+            let file = path.trim_end_matches('/').rsplit('/').next().unwrap_or("");
+            Some(if file.is_empty() {
+                "Wrote a file".into()
+            } else {
+                format!("Wrote {}", cut(file, MAX_NAME_CHARS))
+            })
+        }
+        _ => None,
+    }
+}
+
 fn capitalize(s: &str) -> String {
     let mut c = s.chars();
     c.next()
@@ -155,23 +182,13 @@ struct Last {
     action: Option<(Summary, Instant)>,
 }
 
-/// Shared by every agent: one pause, one last action.
+/// Shared by every agent: one last action.
 #[derive(Default)]
 pub struct Activity {
-    paused: AtomicBool,
     last: Mutex<Last>,
 }
 
 impl Activity {
-    pub fn paused(&self) -> bool {
-        self.paused.load(Ordering::SeqCst)
-    }
-
-    /// Set the pause; true when it changed.
-    pub fn set_paused(&self, paused: bool) -> bool {
-        self.paused.swap(paused, Ordering::SeqCst) != paused
-    }
-
     /// Note a request that ran; true when it held any action.
     pub fn record(&self, actions: &[Action]) -> bool {
         let Some(s) = describe(actions) else {
@@ -184,6 +201,18 @@ impl Activity {
         }
         last.action = Some((s, Instant::now()));
         true
+    }
+
+    /// Note an action that is not input, such as a command the agent ran.
+    pub fn note(&self, text: String) {
+        let mut last = self.last.lock().unwrap_or_else(|e| e.into_inner());
+        last.seq += 1;
+        let s = Summary {
+            text,
+            pointer: None,
+            click: false,
+        };
+        last.action = Some((s, Instant::now()));
     }
 
     pub fn last(&self) -> Option<AgentAction> {
@@ -278,6 +307,39 @@ mod tests {
     }
 
     #[test]
+    fn tools_in_words() {
+        let j = |s: &str| serde_json::from_str::<serde_json::Value>(s).unwrap();
+        assert_eq!(
+            tool_words("exec", &j(r#"{"command":"cat secret"}"#)).unwrap(),
+            "Ran a command"
+        );
+        assert_eq!(
+            tool_words(
+                "write_file",
+                &j(r#"{"path":"docs/notes.txt","content":"x"}"#)
+            )
+            .unwrap(),
+            "Wrote notes.txt"
+        );
+        assert_eq!(tool_words("write_file", &j("{}")).unwrap(), "Wrote a file");
+        assert_eq!(
+            tool_words("clipboard_set", &j(r#"{"text":"hunter2"}"#)).unwrap(),
+            "Set the clipboard"
+        );
+        assert_eq!(tool_words("read_file", &j("{}")), None);
+    }
+
+    #[test]
+    fn a_note_keeps_the_pointer() {
+        let a = Activity::default();
+        assert!(a.record(&parse(r#"[{"type":"click","x":1,"y":2}]"#)));
+        a.note("Ran a command".into());
+        let l = a.last().unwrap();
+        assert_eq!((l.seq, l.x, l.y, l.click), (2, Some(1), Some(2), false));
+        assert_eq!(l.text, "Ran a command");
+    }
+
+    #[test]
     fn activity_keeps_the_pointer() {
         let a = Activity::default();
         assert_eq!(a.last(), None);
@@ -287,9 +349,5 @@ mod tests {
         let l = a.last().unwrap();
         assert_eq!((l.seq, l.x, l.y, l.click), (2, Some(10), Some(20), false));
         assert_eq!(l.text, "Pressed a");
-        assert!(!a.paused());
-        assert!(a.set_paused(true));
-        assert!(!a.set_paused(true));
-        assert!(a.paused());
     }
 }

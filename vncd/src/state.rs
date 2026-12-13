@@ -13,6 +13,7 @@ use crate::activity::{Activity, AgentAction};
 use crate::agent::{Action, Agent};
 use crate::clipboard::ClipboardHub;
 use crate::config::{Config, DISPLAY, Resolution};
+use crate::control::{By, Control, Mode};
 use crate::procs;
 use crate::programs;
 use crate::record::Recorder;
@@ -152,8 +153,10 @@ pub struct AppState {
     restart_lock: tokio::sync::Mutex<()>,
     /// When `/websockify` last forwarded bytes from a VNC client.
     vnc_input: Mutex<Option<tokio::time::Instant>>,
-    /// The agents' last action and the person's pause.
+    /// The agents' last action.
     activity: Activity,
+    /// Who controls the desktop; only in `MODE=agent`.
+    control: Option<Control>,
 }
 
 #[derive(Debug, serde::Serialize, PartialEq)]
@@ -165,6 +168,11 @@ pub struct StateConfig {
     pub webrtc_available: bool,
     /// A web password guards the page, so the dock offers to log out.
     pub web_password: bool,
+    /// `MODE`.
+    pub mode: Mode,
+    /// The top bar's items, unless the page URL names them: `TOP_BAR`, or
+    /// else `MODE`'s default.
+    pub top_bar: Option<String>,
     /// The recording mode, which `/api/record` can change.
     pub record_mode: crate::record::Mode,
 }
@@ -176,8 +184,11 @@ pub struct StateData {
     pub width: u32,
     pub height: u32,
     pub config: StateConfig,
-    /// The person paused the agents.
-    pub agent_paused: bool,
+    /// Who controls the desktop in `MODE=agent`: `agent`, or `person`
+    /// after a take over. `None` in `MODE=person`.
+    pub control: Option<By>,
+    /// A recording window is open.
+    pub recording: bool,
     pub agent_action: Option<AgentAction>,
 }
 
@@ -204,21 +215,33 @@ impl AppState {
         clipboard: Arc<ClipboardHub>,
     ) -> Arc<Self> {
         let (event, _) = watch::channel(0);
-        Arc::new(Self {
-            recorder: Recorder::new(cfg.record.clone(), agent.clone()),
-            resolution: Mutex::new(cfg.initial_resolution()),
-            cfg,
-            desktop,
-            clipboard,
-            agent,
-            webrtc: std::sync::OnceLock::new(),
-            event,
-            size_changed_count: AtomicU32::new(0),
-            health: AtomicBool::new(false),
-            size_lost: AtomicBool::new(false),
-            restart_lock: tokio::sync::Mutex::new(()),
-            vnc_input: Mutex::new(None),
-            activity: Activity::default(),
+        Arc::new_cyclic(|me: &std::sync::Weak<Self>| {
+            let recorder = Recorder::new(cfg.record.clone(), agent.clone());
+            let control = (cfg.mode == Mode::Agent).then(Control::default);
+            // A window opening or closing ends the long poll.
+            let me = me.clone();
+            recorder.on_change(Box::new(move || {
+                if let Some(s) = me.upgrade() {
+                    s.notify();
+                }
+            }));
+            Self {
+                recorder,
+                resolution: Mutex::new(cfg.initial_resolution()),
+                cfg,
+                desktop,
+                clipboard,
+                agent,
+                webrtc: std::sync::OnceLock::new(),
+                event,
+                size_changed_count: AtomicU32::new(0),
+                health: AtomicBool::new(false),
+                size_lost: AtomicBool::new(false),
+                restart_lock: tokio::sync::Mutex::new(()),
+                vnc_input: Mutex::new(None),
+                activity: Activity::default(),
+                control,
+            }
         })
     }
 
@@ -307,9 +330,12 @@ impl AppState {
                 size_changed_count: self.size_changed_count.load(Ordering::SeqCst),
                 webrtc_available: self.webrtc().is_some(),
                 web_password: self.cfg.web_password.is_some(),
+                mode: self.cfg.mode,
+                top_bar: self.cfg.top_bar.clone(),
                 record_mode: self.recorder.mode(),
             },
-            agent_paused: self.activity.paused(),
+            control: self.control(),
+            recording: self.recorder.recording(),
             agent_action: self.activity.last(),
         }
     }
@@ -359,24 +385,39 @@ impl AppState {
         *self.resolution.lock().unwrap()
     }
 
-    /// Pause or resume every agent's input.
-    pub fn set_agent_paused(&self, paused: bool) {
-        if self.activity.set_paused(paused) {
-            info!("agent input {}", if paused { "paused" } else { "resumed" });
+    /// Who controls the desktop; `None` in `MODE=person`.
+    pub fn control(&self) -> Option<By> {
+        self.control.as_ref().map(Control::by)
+    }
+
+    /// Take over (`person`) or hand back (`agent`). False in `MODE=person`,
+    /// which has no control state.
+    pub fn set_control(&self, by: By) -> bool {
+        let Some(c) = &self.control else {
+            return false;
+        };
+        if c.set(by) {
+            info!("the desktop is now controlled by the {}", by.as_str());
             self.notify();
         }
+        true
     }
 }
 
 impl crate::mcp::InputGate for AppState {
-    fn paused(&self) -> bool {
-        self.activity.paused()
+    fn taken_over(&self) -> bool {
+        self.control.as_ref().is_some_and(Control::taken_over)
     }
 
     fn acted(&self, actions: &[Action]) {
         if self.activity.record(actions) {
             self.notify();
         }
+    }
+
+    fn did(&self, text: String) {
+        self.activity.note(text);
+        self.notify();
     }
 }
 
