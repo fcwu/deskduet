@@ -53,7 +53,7 @@ In `MODE=agent`, `GET /api/control` SHALL answer `{"code":200,"data":{"by":B}}`.
 - **THEN** no tool reads or sets the control state
 
 ### Requirement: Taking over and handing back in the web client
-In `MODE=agent`, while the state is `agent`, the person's first trusted button press, wheel or key press on the desktop in the web client SHALL send `PUT /api/control {"by":"person"}` at once, with no prompt; pointer movement alone SHALL NOT. Input on the bar or the dock SHALL NOT take over. Text that the input method bridge sends to `/api/type` with `X-Vncd-Client: page` SHALL set the state to `person` in vncd before it is typed. In `MODE=person` the web client SHALL neither take over nor show "Take over" or "Hand back". Handing back SHALL only happen from the UI: the dock and the bar SHALL show "Hand back" while the state is `person`, which sends `PUT /api/control {"by":"agent"}`, and "Take over" while it is `agent`, which sends `{"by":"person"}`. The dock SHALL read "Taken over" while the state is `person`.
+In `MODE=agent`, while the state is `agent`, the person's first trusted button press, wheel or key press on the desktop in the web client, any key including a lone modifier such as Shift or Ctrl, SHALL send `PUT /api/control {"by":"person"}` at once, with no prompt; pointer movement alone SHALL NOT. Input on the bar or the dock SHALL NOT take over. Text that the input method bridge sends to `/api/type` with `X-Vncd-Client: page` SHALL set the state to `person` in vncd before it is typed. In `MODE=person` the web client SHALL neither take over nor show "Take over" or "Hand back". Handing back SHALL only happen from the UI: the dock and the bar SHALL show "Hand back" while the state is `person`, which sends `PUT /api/control {"by":"agent"}`, and "Take over" while it is `agent`, which sends `{"by":"person"}`. The dock SHALL read "Taken over" while the state is `person`.
 
 #### Scenario: Click on the desktop
 - **WHEN** the state is `agent` and the person clicks on the desktop
@@ -62,6 +62,10 @@ In `MODE=agent`, while the state is `agent`, the person's first trusted button p
 #### Scenario: Moving the mouse does not take over
 - **WHEN** the state is `agent` and the person only moves the mouse over the desktop
 - **THEN** the state stays `agent`
+
+#### Scenario: A lone modifier key takes over
+- **WHEN** the state is `agent` and the person presses only Shift with the desktop focused
+- **THEN** the state becomes `person`
 
 #### Scenario: Typing through the input method bridge
 - **WHEN** the state is `agent` and the page posts text to `/api/type` with `X-Vncd-Client: page`
@@ -79,7 +83,7 @@ In `MODE=agent`, while the state is `agent`, the person's first trusted button p
 - **THEN** `/api/state` reports `recording` true until the window closes, and false after
 
 ### Requirement: Top bar
-The web client SHALL show a top bar above the desktop when the page URL has a `bar` parameter, or else when `data.config.topBar` is set; the URL SHALL win. The value SHALL list item names separated by commas: `control` (who is in control, with "Take over" or "Hand back"; only in `MODE=agent`, dropped in `MODE=person`), `recording` (a dot lit while `recording` is true), `activity` (the last agent action and a button that opens the Activity panel), `clipboard`, `fullscreen` and `logout` (only with a web password). The bar SHALL show exactly the chosen items. `all` SHALL show every item that applies, unknown names SHALL be ignored, and `none` SHALL show neither bar nor dock. Every item SHALL have a tooltip saying what it shows or does. While a bar or `none` is chosen the dock SHALL NOT show; the agent pointer overlay and taking over SHALL still work. With no bar chosen the dock SHALL show as before. The desktop SHALL fit in the space below the bar. Inside an `<iframe>` the bar SHALL be compact.
+The web client SHALL show a top bar above the desktop when the page URL has a `bar` parameter, or else when `data.config.topBar` is set; the URL SHALL win. The value SHALL list item names separated by commas: `control` (who is in control, with "Take over" or "Hand back"; only in `MODE=agent`, dropped in `MODE=person`), `recording` (a dot lit while `recording` is true), `activity` (the last agent action and a button that opens the Activity panel), `keys` (the dock's extra keys: Ctrl, Alt, Win, Tab, Esc, Ctrl+Alt+Del), `clipboard`, `resize` (fit the desktop to the window, shown only where noVNC offers it), `fullscreen`, `settings` (the dock's settings: scaling, quality, view only) and `logout` (only with a web password). The bar SHALL show exactly the chosen items. `all` SHALL show every item that applies, unknown names SHALL be ignored, and `none` SHALL show neither bar nor dock. Every item SHALL have a tooltip saying what it shows or does. While a bar or `none` is chosen the dock SHALL NOT show; the agent pointer overlay and taking over SHALL still work. With no bar chosen the dock SHALL show as before. The desktop SHALL fit in the space below the bar. Inside an `<iframe>` the bar SHALL be compact.
 
 #### Scenario: Agent mode default
 - **WHEN** vncd runs with `MODE=agent` and the page is opened without `bar`
@@ -91,7 +95,11 @@ The web client SHALL show a top bar above the desktop when the page URL has a `b
 
 #### Scenario: Every item in person mode
 - **WHEN** vncd runs with `MODE=person` and the page is opened with `?bar=all`
-- **THEN** the bar shows recording, activity, clipboard, fullscreen, and logout when a web password is set, but not control
+- **THEN** the bar shows recording, activity, keys, clipboard, resize where it applies, fullscreen, settings, and logout when a web password is set, but not control
+
+#### Scenario: Dock functions from the bar
+- **WHEN** the page is opened with `?bar=all` and the person clicks `keys`, then `settings`
+- **THEN** the dock's Extra keys popover opens, then its Settings popover, while the dock itself stays hidden
 
 #### Scenario: A bar without control
 - **WHEN** vncd runs with `MODE=agent`, the page is opened with `?bar=activity`, and the person clicks on the desktop
@@ -115,6 +123,51 @@ The web client page SHALL accept messages from its parent window only. In `MODE=
 #### Scenario: Host is told about a take over
 - **WHEN** the host has asked for the state and the person clicks on the desktop
 - **THEN** the host receives `deskduet:state` with `by` `person`
+
+### Requirement: Agent pointer only while the agent is in control
+The web client SHALL draw the agent's pointer and its "Agent" label only while the agent is working and the person has not taken over. While the control state is `person` the pointer SHALL NOT show, even where the agent last clicked.
+
+#### Scenario: Pointer hidden after a take over
+- **WHEN** the agent clicked at a point and the person then takes over
+- **THEN** the agent pointer and its label disappear
+
+#### Scenario: Pointer back after hand back
+- **WHEN** the person hands back and the agent acts again
+- **THEN** the agent pointer shows where the agent acted
+
+### Requirement: Agent action for tools without input
+The MCP tools `exec`, `write_file` and `clipboard_set` SHALL each set `data.agentAction` in `/api/state`, ending a waiting long poll, with text that never holds the command, the file's content or the clipboard text: "Ran a command", "Wrote <file name>" with the path's last component only, and "Set the clipboard". A tool refused because the person took over SHALL NOT change it. The agent pointer position SHALL be kept.
+
+#### Scenario: A command
+- **WHEN** an agent calls `exec` with `cat secret`
+- **THEN** `agentAction.text` is `Ran a command`
+
+#### Scenario: A file
+- **WHEN** an agent calls `write_file` with path `docs/notes.txt`
+- **THEN** `agentAction.text` is `Wrote notes.txt`
+
+#### Scenario: Refused while taken over
+- **WHEN** the person has taken over and an agent calls `clipboard_set`
+- **THEN** `agentAction` does not change
+
+### Requirement: Activity panel in the web client
+The Activity panel SHALL label its recording choices Off, Agent and All, where All is `RECORD=all`, with a tooltip on each saying what it records. It SHALL show at most the 20 newest records, newest first. It SHALL open scrolled to the newest record and, while the list is scrolled to the top, keep the newest in view as records arrive. A click on a record's picture SHALL show it full size over the desktop in the same page, without leaving the page; a click or Escape SHALL close it, and that Escape SHALL NOT reach the desktop or take over.
+
+#### Scenario: Labels
+- **WHEN** the person opens the Activity panel
+- **THEN** the choices read Off, Agent and All, and All's tooltip says it records the person's clicks and keys too
+
+#### Scenario: Twenty records
+- **WHEN** more than 20 records exist and the panel opens
+- **THEN** it lists the 20 newest
+
+#### Scenario: Opens at the newest
+- **WHEN** the panel opens and new records arrive while it is scrolled to the top
+- **THEN** the newest record stays in view at the top
+
+#### Scenario: Picture in the page
+- **WHEN** the person clicks a record's picture
+- **THEN** the picture shows full size over the desktop, the desktop page stays loaded, and Escape closes it
 
 ## REMOVED Requirements
 

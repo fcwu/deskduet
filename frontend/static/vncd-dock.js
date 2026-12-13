@@ -19,8 +19,8 @@
 //
 // When the outer page shows its top bar, or no controls at all, it loads
 // this page with vncd_bar=1: the dock, its handle and its notice stay
-// hidden; the popovers (the bar opens Activity and Clipboard through
-// window.vncdTogglePop), the agent pointer and the take over keep working.
+// hidden; the popovers (the bar opens them through window.vncdTogglePop),
+// the agent pointer and the take over keep working.
 import UI from './novnc/app/ui.js';
 import _ from './novnc/app/localization.js';
 
@@ -128,7 +128,7 @@ const css = `
 @keyframes vncd_agent_ripple { from { transform: scale(0.2); opacity: 1; } to { transform: scale(1.5); opacity: 0; } }
 #vncd_dock_pop_activity { width: 400px; max-width: 400px; }
 #vncd_dock_pop_activity h3 { display: flex; justify-content: space-between; }
-.vncd_act_list { max-height: 60vh; overflow-y: auto; }
+.vncd_act_list { max-height: 60vh; overflow-y: auto; overflow-anchor: none; }
 .vncd_act_modes { padding: 4px 0 8px; }
 .vncd_act { display: flex; gap: 10px; padding: 8px 0; font-size: 12px; }
 .vncd_act + .vncd_act { border-top: 1px solid rgba(255, 255, 255, 0.07); }
@@ -140,6 +140,10 @@ const css = `
 .vncd_act_who.vncd_agent { color: #ff9b73; }
 .vncd_act_note { color: #a9a9b3; font-style: italic; }
 .vncd_act_empty { color: #a9a9b3; font-size: 12px; padding: 8px 0; }
+#vncd_act_view { position: fixed; inset: 0; z-index: 200; display: grid; place-items: center;
+  background: rgba(0, 0, 0, 0.85); pointer-events: auto; cursor: zoom-out; }
+#vncd_act_view[hidden] { display: none; }
+#vncd_act_view img { max-width: 96vw; max-height: 92vh; border-radius: 4px; box-shadow: 0 8px 32px rgba(0, 0, 0, 0.6); }
 #vncd_dock_notice button { appearance: none; background: none; border: 0; padding: 0; font: inherit;
   color: #ff8a5c; font-weight: 500; cursor: pointer; }
 `;
@@ -215,9 +219,10 @@ wrap.innerHTML = `
   <div class="vncd_dock_pop" id="vncd_dock_pop_activity" hidden>
     <h3><span>${esc(_('Activity'))}</span><span class="vncd_act_state"></span></h3>
     <div class="vncd_dock_keys vncd_act_modes" role="radiogroup" aria-label="${esc(_('Record'))}">
-      <button data-mode="off" role="radio">${esc(_('Off'))}</button>
-      <button data-mode="agent" role="radio">${esc(_('Agent'))}</button>
-      <button data-mode="all" role="radio">${esc(_('Agent and person'))}</button>
+      <button data-mode="off" role="radio" title="${esc(_('Record nothing'))}">${esc(_('Off'))}</button>
+      <button data-mode="agent" role="radio" title="${esc(_('Record around agent input'))}">${esc(_('Agent'))}</button>
+      <button data-mode="all" role="radio"
+        title="${esc(_('Record around agent input and the person\'s clicks and keys'))}">${esc(_('All'))}</button>
     </div>
     <div class="vncd_act_list"><div class="vncd_act_empty">${esc(_('Nothing recorded yet.'))}</div></div>
   </div>
@@ -394,8 +399,10 @@ function togglePop(name) {
 // Activity: the action log of /api/actions, newest first
 
 const ACTIVITY_POLL_MS = 2000;
-const ACTIVITY_MAX = 100;
+const ACTIVITY_MAX = 20;
 const ACTIVITY_INPUTS = 5;
+// Within this many pixels of the top, the list follows the newest record.
+const ACTIVITY_STICK_PX = 40;
 const actList = wrap.querySelector('.vncd_act_list');
 const actState = wrap.querySelector('.vncd_act_state');
 let actSince = 0;
@@ -442,7 +449,9 @@ function renderRecord(r) {
     img.loading = 'lazy';
     img.alt = '';
     img.src = apiUrl(`actions/${r.seq}.jpg`);
-    img.addEventListener('click', () => window.open(img.src, '_blank', 'noopener'));
+    // Reserve the height, so pictures that load later do not move the list.
+    if (r.height) img.style.aspectRatio = `${r.width} / ${r.height}`;
+    img.addEventListener('click', () => viewPicture(img.src));
     row.appendChild(img);
   }
   const meta = el('div', 'vncd_act_meta');
@@ -504,16 +513,49 @@ async function pollActivity() {
   actState.textContent = d.recording ? _('Recording') : '';
   showMode(d.mode);
   const records = d.records.slice(-ACTIVITY_MAX);
-  if (records.length) actList.querySelector('.vncd_act_empty')?.remove();
+  if (!records.length) return;
+  // The newest records are at the top: stay there unless the person
+  // scrolled down to read older ones.
+  const atNewest = actList.scrollTop < ACTIVITY_STICK_PX;
+  actList.querySelector('.vncd_act_empty')?.remove();
   for (const r of records) {
     actList.prepend(renderRecord(r));
     actSince = r.seq;
   }
   while (actList.children.length > ACTIVITY_MAX) actList.lastChild.remove();
+  if (atNewest) actList.scrollTop = 0;
 }
+
+// A recorded picture, full size over the desktop; a click or Escape closes
+// it. Outside the dock, whose transform would hold a fixed element in.
+const actView = document.createElement('div');
+actView.id = 'vncd_act_view';
+actView.setAttribute('role', 'dialog');
+actView.setAttribute('aria-label', _('Recorded picture'));
+actView.hidden = true;
+actView.appendChild(document.createElement('img'));
+document.body.appendChild(actView);
+function viewPicture(src) {
+  actView.querySelector('img').src = src;
+  actView.hidden = false;
+}
+function closePicture() {
+  actView.hidden = true;
+  actView.querySelector('img').removeAttribute('src');
+}
+actView.addEventListener('click', closePicture);
+// Escape closes the picture and does not reach the desktop, so it does not
+// take over either.
+window.addEventListener('keydown', (e) => {
+  if (actView.hidden || e.key !== 'Escape') return;
+  e.preventDefault();
+  e.stopImmediatePropagation();
+  closePicture();
+}, true);
 
 function startActivity() {
   stopActivity();
+  actList.scrollTop = 0;
   pollActivity();
   actTimer = setInterval(pollActivity, ACTIVITY_POLL_MS);
 }
@@ -632,7 +674,8 @@ function syncAgent() {
   b.classList.toggle('vncd_accent', agent.takenOver);
   if (working || agent.takenOver) show();
 
-  const p = (working || agent.takenOver) && agent.x !== null ? toPage(agent.x, agent.y) : null;
+  // The agent's pointer shows only while the agent is in control.
+  const p = working && !agent.takenOver && agent.x !== null ? toPage(agent.x, agent.y) : null;
   agentPointer.classList.toggle('vncd_on', !!p && connected());
   if (p) agentPointer.style.transform = `translate(${p.x - 2}px, ${p.y - 2}px)`;
 }
@@ -699,7 +742,7 @@ async function setControl(by) {
 function personActed(e) {
   if (!agent.controlled || !e.isTrusted || agent.takenOver || agent.switching) return;
   if (!connected() || UI.rfb.viewOnly) return;
-  if (wrap.contains(e.target) || notice.contains(e.target)) return;
+  if (wrap.contains(e.target) || notice.contains(e.target) || actView.contains(e.target)) return;
   setControl('person');
 }
 ['pointerdown', 'wheel', 'keydown'].forEach((t) =>
@@ -862,10 +905,18 @@ sync();
 if (pinned) show();
 else scheduleHide();
 
-// The top bar in the outer page opens the dock's popovers: Activity and
-// Clipboard. Returns whether the popover is open now.
+// The top bar in the outer page opens the dock's popovers: Activity,
+// Clipboard, Extra keys and Settings. Returns whether the popover is open now.
 window.vncdTogglePop = (name) => {
   togglePop(name);
   return openPop === name;
 };
 window.vncdOpenPop = () => openPop;
+// The bar's resize item: noVNC's "fit desktop to window", and whether it
+// applies now.
+window.vncdFit = () => actions.fit();
+window.vncdFitInfo = () => {
+  const fit = $('vncd_resize_button');
+  return { shown: !hiddenIn(fit), disabled: !!fit && fit.classList.contains('vncd_disabled'),
+    title: fit ? fit.title : '' };
+};

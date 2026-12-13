@@ -6,8 +6,11 @@
 //   control     who is in control, and Take over / Hand back; MODE=agent only
 //   recording   the recording dot, lit while a recording window is open
 //   activity    the agent's last action, and the Activity panel
+//   keys        extra keys: Ctrl, Alt, Win, Tab, Esc, Ctrl+Alt+Del
 //   clipboard   clipboard sync with the desktop
+//   resize      fit the desktop to the window, when that applies
 //   fullscreen  this page full screen
+//   settings    screen and connection settings
 //   logout      log out, with a web password
 // ?bar=all shows every item that applies; ?bar=none shows neither bar nor dock, for a
 // host page that builds its own controls on the API. Every item has a
@@ -24,12 +27,16 @@
 //
 // app.js owns the /api/state long poll and hands each state to this file
 // as a "vncd:state" event; it asks window.vncdBar.chosen() whether to hide
-// the dock in the noVNC frame. Activity and Clipboard open the dock's own
-// popovers in the frame through its window.vncdTogglePop.
+// the dock in the noVNC frame. Activity, Extra keys, Clipboard and
+// Settings open the dock's own popovers in the frame through its
+// window.vncdTogglePop; resize calls its window.vncdFit.
 (function () {
   'use strict';
 
-  const ITEMS = ['control', 'recording', 'activity', 'clipboard', 'fullscreen', 'logout'];
+  const ITEMS = ['control', 'recording', 'activity', 'keys', 'clipboard', 'resize', 'fullscreen', 'settings',
+    'logout'];
+  // Items that open one of the dock's popovers in the frame.
+  const POPS = ['activity', 'keys', 'clipboard', 'settings'];
   // The agent counts as working this long after its last action.
   const WORKING_MS = 10000;
   const embedded = window.top !== window;
@@ -128,6 +135,7 @@ body.vncd_bar_on #vncFrame { top: var(--vncd-bar-h); height: calc(100% - var(--v
   display: grid; place-items: center; flex: none; }
 #vncd_bar.vncd_compact .vncd_bar_b { width: 24px; height: 24px; }
 #vncd_bar .vncd_bar_b:hover, #vncd_bar .vncd_bar_b.vncd_on { background: rgba(255, 255, 255, 0.14); }
+#vncd_bar .vncd_bar_b:disabled { opacity: 0.4; cursor: default; background: none; }
 #vncd_bar svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.8;
   stroke-linecap: round; stroke-linejoin: round; }
 #vncd_bar.vncd_compact svg { width: 15px; height: 15px; }
@@ -141,13 +149,20 @@ body.vncd_bar_on #vncFrame { top: var(--vncd-bar-h); height: calc(100% - var(--v
     fullscreen: '<path d="M8 3H5a2 2 0 0 0-2 2v3M21 8V5a2 2 0 0 0-2-2h-3M3 16v3a2 2 0 0 0 2 2h3' +
       'M16 21h3a2 2 0 0 0 2-2v-3"/>',
     logout: '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/>',
+    keys: '<path d="M9 6a3 3 0 1 0-3 3h12a3 3 0 1 0-3-3v12a3 3 0 1 0 3-3H6a3 3 0 1 0 3 3z"/>',
+    resize: '<path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/>',
+    settings: '<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.9 4.9 7 7M17 17l2.1 2.1M2 12h3' +
+      'M19 12h3M4.9 19.1 7 17M17 7l2.1-2.1"/>',
   };
   const TIP = {
     recordingOn: 'Recording: the desktop is being recorded around the latest input',
     recordingOff: 'Recording dot: lights up while the desktop is recorded around agent input',
     activity: 'Activity: the recorded actions, with a picture before and after each one',
     clipboard: 'Clipboard: text copied on the desktop shows here; text typed here goes to the desktop',
+    keys: 'Extra keys: Ctrl, Alt, Win, Tab, Esc and Ctrl+Alt+Del for the desktop',
+    resize: 'Resize: fit the desktop to the window',
     fullscreen: 'Full screen',
+    settings: 'Settings: screen scaling, quality and view only',
     logout: 'Log out',
   };
   const svg = (name) => `<svg viewBox="0 0 24 24" aria-hidden="true">${ICON[name]}</svg>`;
@@ -174,9 +189,8 @@ body.vncd_bar_on #vncFrame { top: var(--vncd-bar-h); height: calc(100% - var(--v
       (has('recording') ? '<div class="vncd_bar_rec" role="status"><i></i><span></span></div>' : '') +
       (has('activity') ? '<div class="vncd_bar_activity"><span class="vncd_bar_action"></span>' +
         iconButton('activity') + '</div>' : '<div class="vncd_bar_gap"></div>') +
-      (has('clipboard') ? iconButton('clipboard') : '') +
-      (has('fullscreen') ? iconButton('fullscreen') : '') +
-      (has('logout') ? iconButton('logout') : '');
+      ['keys', 'clipboard', 'resize', 'fullscreen', 'settings', 'logout']
+        .filter(has).map(iconButton).join('');
     document.body.insertBefore(bar, document.body.firstChild);
     document.documentElement.style.setProperty('--vncd-bar-h', embedded ? '28px' : '40px');
     document.body.classList.add('vncd_bar_on');
@@ -214,7 +228,13 @@ body.vncd_bar_on #vncFrame { top: var(--vncd-bar-h); height: calc(100% - var(--v
   const actions = {
     control: () => setControl(state && state.control === 'person' ? 'agent' : 'person'),
     activity: (b) => togglePop('activity', b),
+    keys: (b) => togglePop('keys', b),
     clipboard: (b) => togglePop('clipboard', b),
+    settings: (b) => togglePop('settings', b),
+    resize: () => {
+      const w = frameWindow();
+      if (w && typeof w.vncdFit === 'function') w.vncdFit();
+    },
     fullscreen: () => {
       if (document.fullscreenElement) document.exitFullscreen();
       else if (document.documentElement.requestFullscreen) document.documentElement.requestFullscreen();
@@ -245,8 +265,26 @@ body.vncd_bar_on #vncFrame { top: var(--vncd-bar-h); height: calc(100% - var(--v
     // A click on the desktop closes the dock's popovers.
     const w = frameWindow();
     const open = w && typeof w.vncdOpenPop === 'function' ? w.vncdOpenPop() : null;
-    bar.querySelectorAll('[data-item=activity], [data-item=clipboard]').forEach((x) =>
-      x.classList.toggle('vncd_on', x.dataset.item === open));
+    POPS.forEach((name) => {
+      const x = bar.querySelector(`[data-item=${name}]`);
+      if (x) x.classList.toggle('vncd_on', name === open);
+    });
+    renderResize(w);
+  }
+
+  // noVNC offers "fit desktop to window" only where the desktop can be
+  // resized, and says why not when it cannot.
+  function renderResize(w) {
+    const b = bar.querySelector('[data-item=resize]');
+    if (!b) return;
+    const info = w && typeof w.vncdFitInfo === 'function' ? w.vncdFitInfo() : null;
+    b.hidden = !info || !info.shown;
+    b.disabled = !!info && info.disabled;
+    const tip = info && info.title ? `Resize: ${info.title}` : TIP.resize;
+    if (b.title !== tip) {
+      b.title = tip;
+      b.setAttribute('aria-label', tip);
+    }
   }
 
   function renderControl(by) {

@@ -21,6 +21,8 @@ pub trait InputGate: Send + Sync {
     fn taken_over(&self) -> bool;
     /// Note actions that ran.
     fn acted(&self, actions: &[Action]);
+    /// Note an action that is not input, in words.
+    fn did(&self, text: String);
 }
 use crate::clipboard::{self, ClipboardHub, Origin};
 use crate::config::Config;
@@ -460,6 +462,9 @@ async fn call(state: Arc<AppState>, name: &str, args: Value) -> Option<Value> {
         record::now_ms(),
     ) {
         recorder.agent_input(vec![input]).await;
+    }
+    if let Some(words) = crate::activity::tool_words(name, &args) {
+        gate.did(words);
     }
     match name {
         "exec" => Some(exec_tool(&state.cfg, args).await),

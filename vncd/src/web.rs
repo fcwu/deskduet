@@ -3194,10 +3194,25 @@ mod tests {
         let r = mcp_call(&svc, "read_file", json!({"path": "seen.txt"})).await;
         assert_eq!(text(&r), "here");
 
+        // Refused tools are not the agent's last action.
+        let last = |s: serde_json::Value| s["agentAction"]["text"].as_str().unwrap().to_string();
+        assert_eq!(last(state_data(&svc).await), "Set the clipboard");
+
         assert_eq!(put_control(&svc, "agent").await.0, StatusCode::OK);
         let r = mcp_call(&svc, "exec", touch).await;
         assert_eq!(r["structuredContent"]["exit_code"], 0, "{r}");
         assert!(marker.exists());
+        // They show as the last action, without their content.
+        assert_eq!(last(state_data(&svc).await), "Ran a command");
+        mcp_call(
+            &svc,
+            "write_file",
+            json!({"path": "docs/notes.txt", "content": "secret"}),
+        )
+        .await;
+        assert_eq!(last(state_data(&svc).await), "Wrote notes.txt");
+        mcp_call(&svc, "clipboard_set", json!({"text": "secret"})).await;
+        assert_eq!(last(state_data(&svc).await), "Set the clipboard");
     }
 
     #[tokio::test]

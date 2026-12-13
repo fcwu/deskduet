@@ -414,6 +414,11 @@ impl crate::mcp::InputGate for AppState {
             self.notify();
         }
     }
+
+    fn did(&self, text: String) {
+        self.activity.note(text);
+        self.notify();
+    }
 }
 
 /// Recompute health once a second for the long-polling clients.

@@ -260,7 +260,7 @@ MCP 也有執行指令、讀寫檔案和剪貼簿的工具，agent 不必在終�
 
 `exec` 能做的事跟桌面自己的終端機一樣。`AGENT_API=false` 會連同其他 agent API 一起關掉這些工具。
 
-`MODE=agent` 下使用者接手期間，`exec`、`write_file`、`clipboard_set` 會跟輸入工具一樣收到「Taken over by the user」錯誤；`read_file` 和 `clipboard_get` 照常可用。
+`MODE=agent` 下使用者接手期間，`exec`、`write_file`、`clipboard_set` 會跟輸入工具一樣收到「Taken over by the user」錯誤；`read_file` 和 `clipboard_get` 照常可用。這三個工具執行時，頂端列和 dock 會把它們當成 agent 最後一個動作，顯示「Ran a command」、「Wrote notes.txt」或「Set the clipboard」，不會顯示指令、檔案內容或文字。
 
 ### 給人用或給 agent 用的桌面
 
@@ -279,9 +279,9 @@ docker run -d -p 6080:80 -e MODE=agent -e WEB_PASSWORD=web-secret \
 
 ### 看著 agent 操作、隨時接手
 
-agent 操作時，頁面會畫出帶「Agent」標籤的游標，點擊處有漣漪效果，dock 或頂端列顯示「Agent working」和最後一個動作。打字只顯示字數，不會顯示內容。
+agent 操作時，頁面會畫出帶「Agent」標籤的游標，點擊處有漣漪效果，dock 或頂端列顯示「Agent working」和最後一個動作。打字只顯示字數，不會顯示內容。只有 agent 在控制時才會畫出它的游標。
 
-`MODE=agent` 下，桌面不是由 agent 控制，就是由你控制，一開始是 agent。你在網頁的桌面上點擊、拖曳、捲動或打字，就立刻接手：之後 `/api/input`、`/api/type` 和會改變桌面的 MCP 工具都回 `423 Locked` 和「Taken over by the user」，MCP client 會收到模型讀得懂的工具錯誤。只移動滑鼠不算接手。截圖、`wait`、視窗清單和讀取照常運作，agent 可以看到你做了什麼。頂端列或 dock 上的「Take over」不用碰桌面也能接手。只有頂端列或 dock 的「Hand back」能讓 agent 繼續。`MODE=person` 下沒有接手這回事：agent 的輸入永遠不會被拒絕，`/api/control` 回 404。
+`MODE=agent` 下，桌面不是由 agent 控制，就是由你控制，一開始是 agent。你在網頁的桌面上點擊、拖曳、捲動或打字，就立刻接手：之後 `/api/input`、`/api/type` 和會改變桌面的 MCP 工具都回 `423 Locked` 和「Taken over by the user」，MCP client 會收到模型讀得懂的工具錯誤。任何按鍵都會接手，單按 Shift 或 Ctrl 也算。只移動滑鼠不算接手。截圖、`wait`、視窗清單和讀取照常運作，agent 可以看到你做了什麼。頂端列或 dock 上的「Take over」不用碰桌面也能接手。只有頂端列或 dock 的「Hand back」能讓 agent 繼續。`MODE=person` 下沒有接手這回事：agent 的輸入永遠不會被拒絕，`/api/control` 回 404。
 
 `GET /api/control` 回 `{"by": "agent"}` 或 `{"by": "person"}`，`/api/state` 以 `control` 回報。頁面用 `PUT /api/control` 送 `{"by": "person"}` 接手、送 `{"by": "agent"}` 交還，跟其他 API 一樣受網頁密碼保護。沒有對應的 MCP 工具，agent 沒辦法自己把控制權拿回去。接手不會停住 Browser API。
 
@@ -294,8 +294,11 @@ agent 操作時，頁面會畫出帶「Agent」標籤的游標，點擊處有漣
 | `control` | 誰在控制，以及 Take over 或 Hand back；只在 `MODE=agent` 出現 |
 | `recording` | 桌面在錄製輸入前後畫面時亮起的紅點 |
 | `activity` | agent 最後一個動作，以及打開[活動紀錄](#活動紀錄)的按鈕 |
+| `keys` | 送給桌面的特殊鍵：Ctrl、Alt、Win、Tab、Esc 和 Ctrl+Alt+Del |
 | `clipboard` | 跟桌面同步剪貼簿：桌面複製的文字會出現在這裡，這裡打的文字會送到桌面 |
+| `resize` | 把桌面調整成視窗大小，桌面可以調整大小時才顯示 |
 | `fullscreen` | 全螢幕 |
+| `settings` | 畫面縮放、畫質和只能看不能操作 |
 | `logout` | 登出，設了 `WEB_PASSWORD` 才顯示 |
 
 項目寫在 `bar=` 後面，用逗號分隔：`http://localhost:6080/?bar=activity,logout`，或用 `-e TOP_BAR=activity,logout` 套用到每個頁面；網址優先。`?bar=all` 顯示所有適用的項目。`?bar=none` 頂端列和 dock 都不顯示，給用 API 自己做控制介面的頁面使用。
@@ -338,7 +341,7 @@ agent 操作時，頁面會畫出帶「Agent」標籤的游標，點擊處有漣
 
 ### 活動紀錄
 
-DeskDuet 可以記下每次輸入前後畫面的樣子，事後可以看到 agent 做了什麼、為什麼做。`MODE=agent` 或 `RECORD=agent` 時記錄 agent 的輸入，預設什麼都不記。用 dock 上的 Activity 按鈕或頂端列的 `activity` 項目打開。
+DeskDuet 可以記下每次輸入前後畫面的樣子，事後可以看到 agent 做了什麼、為什麼做。`MODE=agent` 或 `RECORD=agent` 時記錄 agent 的輸入，預設什麼都不記。用 dock 上的 Activity 按鈕或頂端列的 `activity` 項目打開。面板列出最新的 20 筆，新的在上面；點圖片可以看原尺寸，再點一下或按 Escape 關閉。
 
 - 輸入會開始一段錄製。輸入前一刻的畫面一定保留，接著每 500 ms 取樣一次，跟上一張保留的畫面差夠多才保留，最後一次輸入後 5 秒的畫面也一定保留。游標閃爍或時鐘跳動不算變化。
 - 每張畫面列出它和上一張之間的輸入、是誰做的、agent 還是人，以及 agent 給的理由。Agent 在 `/api/input` 或任何 MCP 工具加上 `note` 就是理由：
@@ -352,7 +355,7 @@ curl -H 'Authorization: Bearer secret' -o frame.jpg http://localhost:6080/api/ac
 ```
 
 - `RECORD=agent` 只記 agent 開始的錄製，是 `MODE=agent` 的預設；`RECORD=all` 連人的點擊和按鍵也記；`RECORD=off` 什麼都不記，是 `MODE=person` 的預設。
-- `RECORD` 只決定啟動時的模式。桌面執行中可以用 Activity 面板的按鈕或 HTTP 切換；關掉時，進行中的錄製會立刻結束：
+- `RECORD` 只決定啟動時的模式。桌面執行中可以用 Activity 面板的 Off、Agent、All 按鈕或 HTTP 切換，All 就是 `all`；關掉時，進行中的錄製會立刻結束：
 
 ```shell
 curl -H 'Authorization: Bearer secret' http://localhost:6080/api/record

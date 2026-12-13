@@ -16,3 +16,12 @@
 
 - [x] 3.1 README.md and README.zh-TW.md: `MODE` near `AGENT_API`, taking over, a table of bar items, an `<iframe>` example, `RECORD` default
 - [x] 3.2 xfce4 image, both modes: person with no bar and no control buttons; agent with the bar, taken over by a click on the desktop, handed back; person with `?bar=all`; embedded
+
+## 4. Walkthrough fixes
+
+- [x] 4.1 Activity panel: Off / Agent / All labels with tooltips; 20 records; opens and stays at the newest; pictures in a lightbox in the page
+- [x] 4.2 Bar items `keys`, `resize`, `settings`, in `all`, with tooltips
+- [x] 4.3 Agent pointer only while the agent is in control
+- [x] 4.4 `exec`, `write_file`, `clipboard_set` set `agentAction` without their content; test
+- [x] 4.5 README: the bar items, any key including a lone modifier takes over, All is `RECORD=all`
+- [x] 4.6 Tests as root and uid 1000; xfce4 check of the bar items, the pointer, the panel and the lightbox
