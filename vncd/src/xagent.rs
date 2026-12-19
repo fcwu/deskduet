@@ -71,7 +71,10 @@ impl Agent for XAgent {
             let result = steps.iter().try_for_each(|s| input.step(s));
             // Always give the keyboard map back, even after an error.
             let restored = input.restore();
-            result.and(restored)
+            // Xvnc drops fake input it has not handled when the connection
+            // closes, such as the release that ends a drag.
+            let synced = input.sync();
+            result.and(restored).and(synced)
         })
     }
 
@@ -466,7 +469,9 @@ mod tests {
     use crate::agent::Bounds;
     use std::sync::mpsc;
     use x11rb::protocol::Event;
-    use x11rb::protocol::xproto::{CreateWindowAux, EventMask, InputFocus, PropMode, WindowClass};
+    use x11rb::protocol::xproto::{
+        CreateWindowAux, EventMask, InputFocus, KeyButMask, PropMode, WindowClass,
+    };
     use x11rb::wrapper::ConnectionExt as _;
 
     fn keymap(conn: &RustConnection) -> (u8, u8, Vec<u32>) {
@@ -573,6 +578,31 @@ mod tests {
             }
         });
         (rx, ready_rx)
+    }
+
+    #[test]
+    #[ignore = "needs an X server on :1"]
+    fn drag_leaves_no_button_held() {
+        let agent = XAgent::default();
+        let (conn, screen) = RustConnection::connect(Some(DISPLAY)).unwrap();
+        let root = conn.setup().roots[screen].root;
+        let drag = [agent::Action::Drag {
+            from: [30, 30],
+            to: [120, 90],
+            button: agent::Button::Left,
+        }];
+        let steps = agent::plan(&drag, agent.screen_size().unwrap()).unwrap();
+        // The release used to be lost now and then, so try a few times.
+        for i in 0..10 {
+            agent.run(&steps).unwrap();
+            // Asked right away: run returns only once the server is done.
+            let mask = conn.query_pointer(root).unwrap().reply().unwrap().mask;
+            assert_eq!(
+                u16::from(mask) & u16::from(KeyButMask::BUTTON1),
+                0,
+                "button 1 held after drag {i}"
+            );
+        }
     }
 
     #[test]
