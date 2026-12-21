@@ -1581,8 +1581,8 @@ async fn api_browser(State(ctx): State<Ctx>, Ended(end): Ended, req: Request) ->
         recorder.event(format!("Browser API client connected: {path}"));
         Box::new(BrowserClient { recorder, path })
     });
-    // A strict take over refuses the Browser API and ends its WebSockets.
-    let stop = ctx.state.strict_take_over();
+    // A take over refuses the Browser API and ends its WebSockets.
+    let stop = ctx.state.take_over_watch();
     if stop.as_ref().is_some_and(|taken| *taken.borrow()) {
         return taken_over();
     }
@@ -2472,7 +2472,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn browser_api_stops_on_a_strict_take_over() {
+    async fn browser_api_stops_on_a_take_over() {
         use tokio_tungstenite::tungstenite::Message as M;
         let (port, seen) = fake_devtools().await;
         let (svc, _d) = browser_app(&[("AGENT_API", "true"), ("MODE", "agent")], port);
@@ -2505,27 +2505,9 @@ mod tests {
             asked,
             "nothing reached Chromium"
         );
-        assert_eq!(state_data(&svc).await["config"]["takeOverStrict"], true);
         put_control(&svc, "agent").await;
         let (status, _, _) = send(&svc, "GET", "/api/browser/json/version", &[], "").await;
         assert_eq!(status, StatusCode::OK);
-    }
-
-    #[tokio::test]
-    async fn browser_api_keeps_working_without_strict_take_over() {
-        let (port, _) = fake_devtools().await;
-        let (svc, _d) = browser_app(
-            &[
-                ("AGENT_API", "true"),
-                ("MODE", "agent"),
-                ("TAKE_OVER_STRICT", "false"),
-            ],
-            port,
-        );
-        put_control(&svc, "person").await;
-        let (status, _, _) = send(&svc, "GET", "/api/browser/json/version", &[], "").await;
-        assert_eq!(status, StatusCode::OK);
-        assert_eq!(state_data(&svc).await["config"]["takeOverStrict"], false);
     }
 
     /// A VNC server with VNC authentication that, once in, sends `INIT`
