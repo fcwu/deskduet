@@ -17,4 +17,4 @@
 
 ## 4. Check
 
-- [ ] 4.1 On a built xfce4 image with `APPROVAL_REQUIRED=exec,click`: an `exec` waits, shows a card, runs once after Approve once; approved for one command and used for another is refused; a click approved and then a window opening over the target is refused
+- [x] 4.1 On a built xfce4 image with `APPROVAL_REQUIRED=exec,click`: an `exec` waits, shows a card, runs once after Approve once; approved for one command and used for another is refused; a click approved and then a window opening over the target is refused
