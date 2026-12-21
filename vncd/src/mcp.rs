@@ -653,7 +653,7 @@ async fn call_tool(state: Arc<AppState>, name: &str, args: Value) -> Option<Valu
         gate.did(words);
     }
     match name {
-        "exec" => Some(exec_tool(&state.cfg, args, state.strict_take_over()).await),
+        "exec" => Some(exec_tool(&state.cfg, args, state.take_over_watch()).await),
         "read_file" | "write_file" => {
             let home = match Home::for_desktop(&state.cfg) {
                 Ok(h) => h,
