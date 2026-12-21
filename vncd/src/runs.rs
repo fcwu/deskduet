@@ -341,15 +341,23 @@ impl Run<'_> {
     }
 
     /// The page asks for the person: a reason, or `None`.
-    fn needs_person(text: &str) -> Option<&'static str> {
+    fn needs_person(text: &str, password: bool) -> Option<&'static str> {
         let t = text.to_lowercase();
         if CAPTCHA.iter().any(|c| t.contains(c)) {
             return Some("the page shows a captcha");
         }
-        if t.contains("(password)") {
+        if password || t.contains("(password)") {
             return Some("the page asks to sign in");
         }
         None
+    }
+
+    async fn person_needed(&self, text: &str) -> Option<&'static str> {
+        let page = self.page.clone().unwrap_or_default();
+        Self::needs_person(
+            text,
+            crate::snapshot::has_password(self.port(), &page).await,
+        )
     }
 
     pub async fn go(mut self) -> Outcome {
@@ -419,6 +427,10 @@ impl Run<'_> {
                 Ok(()) => {}
                 Err(stop) => return Some(stop),
             }
+            // Let what the step started, such as a navigation, finish.
+            if spec.get("click").is_some() || spec.get("fill").is_some() {
+                crate::snapshot::settle(self.port(), self.page.as_deref().unwrap_or("")).await;
+            }
             // A step that left the sites of the run stops it.
             if let Ok(p) = self.page().await
                 && !p.url.starts_with("about:")
@@ -485,7 +497,7 @@ impl Run<'_> {
                 let (r, target) = found.into_iter().next().expect("one");
                 Ok((t.id, r, target))
             }
-            0 => Err(match Self::needs_person(&t.text) {
+            0 => Err(match self.person_needed(&t.text).await {
                 Some(why) => self.handoff(why, &t.page.url),
                 None => Stop::At(
                     Status::Checkpoint,
@@ -645,7 +657,7 @@ impl Run<'_> {
                         return Ok(());
                     }
                     if tokio::time::Instant::now() >= deadline {
-                        return Err(match Self::needs_person(&t.text) {
+                        return Err(match self.person_needed(&t.text).await {
                             Some(why) => self.handoff(why, &t.page.url),
                             None => {
                                 Stop::At(Status::Checkpoint, format!("still waiting after {ms} ms"))
@@ -760,9 +772,10 @@ mod tests {
 
     #[test]
     fn people_are_asked_for_sign_in_and_captcha() {
-        assert!(Run::needs_person("- textbox \"Password\" (password) [e3]").is_some());
-        assert!(Run::needs_person("- Iframe \"reCAPTCHA\" [e9]").is_some());
-        assert!(Run::needs_person("- button \"Go\" [e1]").is_none());
+        assert!(Run::needs_person("- textbox \"Password\" (password) [e3]", false).is_some());
+        assert!(Run::needs_person("- textbox \"Password\" [e3]", true).is_some());
+        assert!(Run::needs_person("- Iframe \"reCAPTCHA\" [e9]", false).is_some());
+        assert!(Run::needs_person("- button \"Go\" [e1]", false).is_none());
     }
 
     #[tokio::test]

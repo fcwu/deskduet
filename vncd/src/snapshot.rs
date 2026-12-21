@@ -353,11 +353,19 @@ fn render(
         .filter_map(|n| n["nodeId"].as_str().map(|id| (id, n)))
         .collect();
     let Some(root) = nodes.first() else { return };
-    let mut stack = vec![(root, base)];
-    while let Some((n, depth)) = stack.pop() {
+    // Each node with the name of the closest shown element above it.
+    let mut stack = vec![(root, base, std::rc::Rc::new(String::new()))];
+    while let Some((n, depth, above)) = stack.pop() {
         let role = n["role"]["value"].as_str().unwrap_or("");
         let name = cut(n["name"]["value"].as_str().unwrap_or(""));
         let backend = n["backendDOMNodeId"].as_i64();
+        // Text the element above does not already name.
+        if role == "StaticText" {
+            if n["ignored"] != true && !name.is_empty() && !above.contains(name.as_str()) {
+                out.push((depth, format!("- text \"{name}\"")));
+            }
+            continue;
+        }
         let shown = n["ignored"] != true
             && ROLES.contains(&role)
             && backend.is_some()
@@ -374,7 +382,10 @@ fn render(
                         | "slider"
                 ));
         let mut child_depth = depth;
+        let mut child_above = above;
         if shown {
+            let value = n["value"]["value"].as_str().unwrap_or("");
+            child_above = std::rc::Rc::new(format!("{name}\n{value}"));
             let backend = backend.unwrap_or_default();
             let r = format!("e{}", refs.len() + 1);
             let mut line = format!("- {role} \"{name}\"");
@@ -422,7 +433,7 @@ fn render(
             .filter_map(|c| c.as_str().and_then(|c| by_id.get(c).copied()))
             .collect();
         for c in children.into_iter().rev() {
-            stack.push((c, child_depth));
+            stack.push((c, child_depth, child_above.clone()));
         }
     }
 }
@@ -622,6 +633,52 @@ pub async fn goto(port: u16, page: &str, url: &str, wait: Duration) -> Result<St
         }
         if tokio::time::Instant::now() >= deadline {
             bail!("{url} did not finish loading");
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
+/// Whether the page, or a same-origin frame of it, has a password field.
+pub async fn has_password(port: u16, page: &str) -> bool {
+    const JS: &str = "(() => { const has = (d) => { try { return !!d.querySelector('input[type=password]') || [...d.querySelectorAll('iframe')].some((f) => f.contentDocument && has(f.contentDocument)); } catch (e) { return false; } }; return has(document); })()";
+    let r = async {
+        let mut c = Conn::open(port).await.ok()?;
+        let s = c.attach(page).await.ok()?;
+        let v = c
+            .call(
+                "Runtime.evaluate",
+                json!({"expression": JS, "returnByValue": true}),
+                Some(&s),
+            )
+            .await
+            .ok()?;
+        v["result"]["value"].as_bool()
+    };
+    r.await == Some(true)
+}
+
+/// Wait for what an action started, such as a navigation, to load: a
+/// moment, then until the document is complete, up to 10 seconds.
+pub async fn settle(port: u16, page: &str) {
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    while tokio::time::Instant::now() < deadline {
+        let ready = async {
+            let mut c = Conn::open(port).await.ok()?;
+            let s = c.attach(page).await.ok()?;
+            let v = c
+                .call(
+                    "Runtime.evaluate",
+                    json!({"expression": "document.readyState", "returnByValue": true}),
+                    Some(&s),
+                )
+                .await
+                .ok()?;
+            Some(v["result"]["value"] == "complete")
+        };
+        // Mid-navigation the page may not answer; keep waiting.
+        if ready.await == Some(true) {
+            return;
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
@@ -916,8 +973,10 @@ mod tests {
     fn renders_roles_refs_and_frames() {
         let nodes = vec![
             node("1", "RootWebArea", "Page", 1, &["2", "3", "4", "7", "5"]),
-            node("2", "button", "Go", 10, &[]),
-            node("3", "generic", "", 11, &["6"]),
+            node("2", "button", "Go", 10, &["8"]),
+            node("8", "StaticText", "Go", 16, &[]),
+            node("9", "StaticText", "Saved 3 items", 17, &[]),
+            node("3", "generic", "", 11, &["6", "9"]),
             json!({"nodeId": "4", "role": {"value": "textbox"}, "name": {"value": "PIN"},
                 "backendDOMNodeId": 15, "value": {"value": "••••"}}),
             json!({"nodeId": "7", "role": {"value": "textbox"}, "name": {"value": "Password"},
@@ -942,6 +1001,7 @@ mod tests {
             [
                 "- button \"Go\" [e1]",
                 "- checkbox \"Remember\" [checked=true] [e2]",
+                "- text \"Saved 3 items\"",
                 "- textbox \"PIN\" (password) [e3]",
                 "- textbox \"Password\" (password) [e4]",
                 "- Iframe \"\" [e5]",

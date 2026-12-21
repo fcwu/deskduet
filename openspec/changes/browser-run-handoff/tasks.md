@@ -16,4 +16,4 @@
 
 ## 4. Check
 
-- [ ] 4.1 On a built xfce4 image: a run fills and saves a form, stops for approval at Delete account, and resumed from step 0 with the approval does not save twice; a link to another site stops at a checkpoint; an ambiguous name stops; a sign-in page hands off and the card's Done ends `browser_wait`
+- [x] 4.1 On a built xfce4 image: a run fills and saves a form, stops for approval at Delete account, and resumed from step 0 with the approval does not save twice; a link to another site stops at a checkpoint; an ambiguous name stops; a sign-in page hands off and the card's Done ends `browser_wait`
