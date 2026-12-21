@@ -105,6 +105,7 @@ docker run -d -p 6080:80 \
 | `MODE` | `person` | 設 `agent` 給 AI agent 操作、你在旁邊看的桌面：可接手與交還、顯示頂端列、記錄 agent 的輸入；見[給人用或給 agent 用的桌面](#給人用或給-agent-用的桌面) |
 | `AGENT_API` | `true` | 設 `false` 關閉給 AI agent 用的截圖、輸入、MCP 和瀏覽器 endpoint；見 [Agent API 與 MCP](#agent-api-與-mcp) |
 | `OBSERVATION_CHECK` | `MODE=agent` 時為 `implicit`，否則 `off` | 拒絕瞄準舊畫面的輸入：`implicit`、`strict`（第一張截圖前的輸入也拒絕）或 `off`；見[瞄準舊畫面的輸入](#瞄準舊畫面的輸入) |
+| `VNCD_STATE_DIR` | `/var/lib/deskduet` | vncd 存放 action journal 的目錄；見[重試與中斷的動作](#重試與中斷的動作) |
 | `TOP_BAR` | `MODE=agent` 時為 `control,recording,activity` | 每個頁面都用頂端列取代 dock，例如 `activity,logout`、`all` 或 `none`；見[頂端列](#頂端列) |
 | `RECORD` | `off`；`MODE=agent` 時為 `agent` | 記錄輸入前後的畫面：`agent` 只記 agent 的輸入，`all` 連人的輸入也記，`off` 不記；見 [活動紀錄](#活動紀錄) |
 | `RECORD_TEXT` | `false` | 設 `true` 在活動紀錄裡存打的文字；否則只存打了幾個字 |
@@ -277,6 +278,16 @@ agent 點的是它幾秒前在截圖裡看到的位置。這段時間如果那�
 - 被拒絕的輸入什麼都不做。MCP 工具回傳以「Stale observation」開頭的錯誤，`structuredContent.error` 是 `stale_observation`；`/api/input` 回 `409`。agent 重新截圖再試一次。
 
 按鍵和打字只檢查作用中視窗。agent 打開選單後沒截圖就點選項，第二次點擊會被拒絕。`strict` 連第一張截圖前的輸入也拒絕；`off` 不檢查。截圖是所有 client 共用的：同一個桌面上有兩個 agent 時，應該帶 `observation_id`。
+
+### 重試與中斷的動作
+
+每個會改變桌面的動作，包括 MCP 的 `click`、`move`、`drag`、`scroll`、`key`、`type`、`exec`、`write_file`、`clipboard_set` 和 `POST /api/input`，執行前都會先寫進 journal。每個動作有一個 id，例如 `act_7`，放在 MCP 結果的 `_meta.action_id` 或 HTTP 回應的 `actionId`。
+
+- 做兩次會出事的動作，例如送出表單，就帶上 `idempotency_key`。回應遺失時，agent 用同一把 key 送出同樣的呼叫，會拿回第一次的結果，不會再執行一次。同一把 key 配上不同參數會被拒絕。失敗的動作可以用原本的 key 再試。
+- 被中斷的動作是 `uncertain`，可能發生了也可能沒有。vncd 重啟、`exec` 逾時、或在 `exec` 執行中被接手都會造成中斷。這種動作的 key 會被拒絕。agent 用 MCP 工具 `actions`（`state: "uncertain"`）列出它們，截圖確認後，用 `resolve_action`（`action_id`、`happened`）逐一結案。
+- `GET /api/journal?state=uncertain&limit=20` 可以透過 HTTP 讀 journal。
+
+journal 在 `VNCD_STATE_DIR` 下的 `journal.jsonl` 保留最新 500 筆。內容是工具、id、狀態和摘要；打字內容與檔案內容只會出現在帶 key 的動作結果裡，每筆最多 16 KiB。
 
 ### 給人用或給 agent 用的桌面
 

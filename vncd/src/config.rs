@@ -129,6 +129,9 @@ pub struct Config {
     /// `MODE`: `person`, the default, or `agent`; it picks the defaults of
     /// `RECORD` and `TOP_BAR` and whether the person can take over.
     pub mode: crate::control::Mode,
+    /// `VNCD_STATE_DIR`: where vncd keeps what must survive a restart,
+    /// such as the action journal.
+    pub state_dir: PathBuf,
     /// `OBSERVATION_CHECK`: whether input is checked against the screen
     /// the agent saw; `implicit` with `MODE=agent`, else `off`.
     pub observation_check: crate::observe::Check,
@@ -250,6 +253,9 @@ impl Config {
                 None if mode == crate::control::Mode::Agent => crate::observe::Check::Implicit,
                 None => crate::observe::Check::Off,
             },
+            state_dir: get("VNCD_STATE_DIR")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| "/var/lib/deskduet".into()),
             user,
             home,
         })

@@ -12,6 +12,7 @@ mod control;
 mod exec;
 mod gnome;
 mod homefs;
+mod journal;
 mod logind;
 mod mcp;
 mod observe;
