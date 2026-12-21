@@ -329,6 +329,7 @@ fn app_with(
     let agent_routes = Router::new()
         .route("/api/screenshot", get(api_screenshot))
         .route("/api/input", post(api_input))
+        .route("/api/journal", get(api_journal))
         .route("/api/windows", get(api_windows))
         .route("/api/wait", post(api_wait))
         .route("/api/mcp", post(api_mcp).get(mcp_get))
@@ -770,6 +771,7 @@ async fn api_control_put(State(ctx): State<Ctx>, body: axum::body::Bytes) -> Res
 }
 
 async fn api_input(State(ctx): State<Ctx>, body: axum::body::Bytes) -> Response {
+    use crate::journal::{Begin, State as Ended};
     if ctx.state.taken_over() {
         return taken_over();
     }
@@ -777,6 +779,81 @@ async fn api_input(State(ctx): State<Ctx>, body: axum::body::Bytes) -> Response 
         Ok(r) => r,
         Err(e) => return api_error(StatusCode::BAD_REQUEST, &e.into()),
     };
+    // The actions and the screenshot they aim at, without the note.
+    let what = json!({"actions": serde_json::from_slice::<serde_json::Value>(&body)
+        .ok()
+        .and_then(|v| v.get("actions").cloned()), "observation_id": req.observation_id});
+    let id = match ctx.state.journal.begin(
+        "input",
+        &what,
+        req.idempotency_key.as_deref(),
+        req.observation_id.as_deref(),
+        record::now_ms(),
+    ) {
+        Begin::Run(id) => id,
+        Begin::Replay(r) => {
+            let mut v = r.result.unwrap_or_else(|| json!({"code": 200}));
+            v["actionId"] = json!(r.action_id);
+            v["replayed"] = json!(true);
+            return Json(v).into_response();
+        }
+        Begin::Refuse(m) => {
+            let status = StatusCode::CONFLICT;
+            return (
+                status,
+                Json(json!({"code": status.as_u16(), "errorMessage": m, "error": "idempotency"})),
+            )
+                .into_response();
+        }
+    };
+    let res = input_run(&ctx, req).await;
+    let status = res.status();
+    let bytes = axum::body::to_bytes(res.into_body(), 1 << 20)
+        .await
+        .unwrap_or_default();
+    let mut v: serde_json::Value = serde_json::from_slice(&bytes).unwrap_or_else(|_| json!({}));
+    v["actionId"] = json!(id);
+    let summary = v["errorMessage"].as_str().unwrap_or("done").to_string();
+    let ended = if status.is_success() {
+        Ended::Confirmed
+    } else {
+        Ended::Failed
+    };
+    ctx.state
+        .journal
+        .finish(&id, ended, &summary, &v, record::now_ms());
+    (status, Json(v)).into_response()
+}
+
+/// `GET /api/journal?state=uncertain&limit=20`: the action journal.
+async fn api_journal(State(ctx): State<Ctx>, Query(q): Query<JournalQuery>) -> Response {
+    let state = match q.state.as_deref() {
+        None => None,
+        Some(s) => match crate::journal::State::parse(s) {
+            Some(s) => Some(s),
+            None => {
+                return api_error(
+                    StatusCode::BAD_REQUEST,
+                    &anyhow::anyhow!("unknown state {s:?}"),
+                );
+            }
+        },
+    };
+    let list = ctx
+        .state
+        .journal
+        .list(state, q.limit.unwrap_or(20).min(crate::journal::KEEP));
+    Json(json!({"code": 200, "data": {"actions": list}})).into_response()
+}
+
+#[derive(Deserialize)]
+struct JournalQuery {
+    state: Option<String>,
+    limit: Option<usize>,
+}
+
+/// Run `POST /api/input` once the journal has it.
+async fn input_run(ctx: &Ctx, req: InputRequest) -> Response {
     let agent = ctx.state.agent.clone();
     let size = match blocking({
         let agent = agent.clone();
@@ -1307,6 +1384,10 @@ mod tests {
             .map(|(k, v)| (k.to_string(), v.to_string()))
             .collect();
         m.insert("VNCD_FRONTEND_DIR".into(), dir.path().display().to_string());
+        m.insert(
+            "VNCD_STATE_DIR".into(),
+            dir.path().join("state").display().to_string(),
+        );
         let cfg = Config::from_lookup(|k| m.get(k).cloned()).unwrap();
         let fake = Arc::new(Fake::default());
         fake.healthy.store(true, Ordering::SeqCst);
@@ -2614,6 +2695,109 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn retries_with_a_key_do_not_act_twice() {
+        let (svc, agent, _d) = agent_setup(&[("AGENT_API", "true"), ("MODE", "agent")]);
+        let ran = || agent.steps.lock().unwrap().len();
+        let r = mcp_call(
+            &svc,
+            "key",
+            json!({"keys": "Return", "idempotency_key": "submit-1"}),
+        )
+        .await;
+        assert_eq!(r["content"][0]["text"], "done");
+        let first = r["_meta"]["action_id"].as_str().unwrap().to_string();
+        let after_first = ran();
+        let r = mcp_call(
+            &svc,
+            "key",
+            json!({"keys": "Return", "idempotency_key": "submit-1", "note": "again"}),
+        )
+        .await;
+        assert_eq!(r["content"][0]["text"], "done");
+        assert_eq!(r["_meta"]["replayed"], true);
+        assert_eq!(r["_meta"]["action_id"], first.as_str());
+        assert_eq!(ran(), after_first, "the retry did not press Return again");
+        let r = mcp_call(
+            &svc,
+            "key",
+            json!({"keys": "Escape", "idempotency_key": "submit-1"}),
+        )
+        .await;
+        assert_eq!(r["isError"], true);
+        assert!(
+            r["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .contains("other arguments")
+        );
+
+        // The same over HTTP.
+        let body = r#"{"actions":[{"type":"key","keys":"Return"}],"idempotency_key":"h1"}"#;
+        let (status, _, b) = send(&svc, "POST", "/api/input", &[JSON], body).await;
+        assert_eq!(status, StatusCode::OK);
+        let id = as_json(&b)["actionId"].as_str().unwrap().to_string();
+        let n = ran();
+        let (status, _, b) = send(&svc, "POST", "/api/input", &[JSON], body).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(as_json(&b)["replayed"], true);
+        assert_eq!(as_json(&b)["actionId"], id.as_str());
+        assert_eq!(ran(), n);
+        let other = r#"{"actions":[{"type":"key","keys":"a"}],"idempotency_key":"h1"}"#;
+        assert_eq!(
+            send(&svc, "POST", "/api/input", &[JSON], other).await.0,
+            StatusCode::CONFLICT
+        );
+
+        // The journal lists them, newest first.
+        let (status, _, b) = send(&svc, "GET", "/api/journal?limit=50", &[], "").await;
+        assert_eq!(status, StatusCode::OK);
+        let list = as_json(&b)["data"]["actions"].as_array().unwrap().clone();
+        assert_eq!(list[0]["action_id"], id.as_str());
+        assert_eq!(list[0]["state"], "confirmed");
+        assert!(
+            list.iter()
+                .any(|a| a["action_id"] == first.as_str() && a["tool"] == "key")
+        );
+        let r = mcp_call(&svc, "actions", json!({"state": "uncertain"})).await;
+        assert_eq!(r["structuredContent"]["actions"], json!([]));
+        let r = mcp_call(
+            &svc,
+            "resolve_action",
+            json!({"action_id": first, "happened": true}),
+        )
+        .await;
+        assert_eq!(r["isError"], true, "only uncertain actions can be resolved");
+        assert_eq!(
+            send(&svc, "GET", "/api/journal?state=maybe", &[], "")
+                .await
+                .0,
+            StatusCode::BAD_REQUEST
+        );
+    }
+
+    #[tokio::test]
+    async fn refused_input_may_be_retried_with_its_key() {
+        let (svc, _a, _d) = agent_setup(&[("AGENT_API", "true"), ("MODE", "agent")]);
+        put_control(&svc, "person").await;
+        let r = mcp_call(
+            &svc,
+            "key",
+            json!({"keys": "Return", "idempotency_key": "k"}),
+        )
+        .await;
+        assert_eq!(r["isError"], true);
+        put_control(&svc, "agent").await;
+        let r = mcp_call(
+            &svc,
+            "key",
+            json!({"keys": "Return", "idempotency_key": "k"}),
+        )
+        .await;
+        assert_eq!(r["content"][0]["text"], "done");
+        assert!(r["_meta"].get("replayed").is_none());
+    }
+
+    #[tokio::test]
     async fn strict_and_off_observation_checks() {
         use std::sync::atomic::Ordering;
         let click = r#"{"actions":[{"type":"click","x":500,"y":350}]}"#;
@@ -3237,7 +3421,9 @@ mod tests {
                 "read_file",
                 "write_file",
                 "clipboard_get",
-                "clipboard_set"
+                "clipboard_set",
+                "actions",
+                "resolve_action"
             ]
         );
 

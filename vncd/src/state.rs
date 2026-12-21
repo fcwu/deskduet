@@ -159,6 +159,8 @@ pub struct AppState {
     control: Option<Control>,
     /// The screens agents were shown.
     pub observations: crate::observe::Observations,
+    /// Agent actions that change the desktop.
+    pub journal: crate::journal::Journal,
 }
 
 #[derive(Debug, serde::Serialize, PartialEq)]
@@ -222,6 +224,7 @@ impl AppState {
         clipboard: Arc<ClipboardHub>,
     ) -> Arc<Self> {
         let (event, _) = watch::channel(0);
+        let journal = crate::journal::Journal::open(&cfg.state_dir);
         Arc::new_cyclic(|me: &std::sync::Weak<Self>| {
             let recorder = Recorder::new(cfg.record.clone(), agent.clone());
             let control = (cfg.mode == Mode::Agent).then(Control::default);
@@ -249,6 +252,7 @@ impl AppState {
                 activity: Activity::default(),
                 control,
                 observations: Default::default(),
+                journal,
             }
         })
     }

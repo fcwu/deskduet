@@ -132,6 +132,9 @@ pub struct Config {
     /// `TAKE_OVER_STRICT`, on unless set false: in `MODE=agent` a take over
     /// also stops the Browser API and commands `exec` is running.
     pub take_over_strict: bool,
+    /// `VNCD_STATE_DIR`: where vncd keeps what must survive a restart,
+    /// such as the action journal.
+    pub state_dir: PathBuf,
     /// `OBSERVATION_CHECK`: whether input is checked against the screen
     /// the agent saw; `implicit` with `MODE=agent`, else `off`.
     pub observation_check: crate::observe::Check,
@@ -253,6 +256,9 @@ impl Config {
                 None if mode == crate::control::Mode::Agent => crate::observe::Check::Implicit,
                 None => crate::observe::Check::Off,
             },
+            state_dir: get("VNCD_STATE_DIR")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| "/var/lib/deskduet".into()),
             take_over_strict: get("TAKE_OVER_STRICT")
                 .map(|v| parse_bool("TAKE_OVER_STRICT", &v))
                 .transpose()?

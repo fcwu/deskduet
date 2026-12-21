@@ -111,6 +111,7 @@ docker run -d -p 6080:80 \
 | `MODE` | `person` | `agent` for a desktop an AI agent drives while you watch: take over and hand back, a top bar, agent input recorded; see [A desktop for a person or for an agent](#a-desktop-for-a-person-or-for-an-agent) |
 | `AGENT_API` | `true` | `false` turns off the screenshot, input, MCP and browser endpoints for AI agents; see [Agent API and MCP](#agent-api-and-mcp) |
 | `OBSERVATION_CHECK` | `implicit` with `MODE=agent`, else `off` | Refuse input aimed at a screen that changed since the agent's screenshot: `implicit`, `strict` (also refuse input before any screenshot) or `off`; see [Input aimed at an old screen](#input-aimed-at-an-old-screen) |
+| `VNCD_STATE_DIR` | `/var/lib/deskduet` | Where vncd keeps the action journal; see [Retries and cut-off actions](#retries-and-cut-off-actions) |
 | `TAKE_OVER_STRICT` | `true` | With `MODE=agent`, a take over also refuses the Browser API, closes its open connections and kills a running `exec` command; `false` leaves them alone; see [What a take over stops](#what-a-take-over-stops) |
 | `TOP_BAR` | `control,recording,activity` with `MODE=agent` | Show the top bar instead of the dock on every page, e.g. `activity,logout`, `all` or `none`; see [Top bar](#top-bar) |
 | `RECORD` | `off`, or `agent` with `MODE=agent` | Record the screen around input: `agent` for agent input, `all` for the person's input too, `off` for nothing; see [Activity log](#activity-log) |
@@ -284,6 +285,16 @@ An agent clicks where it saw something in its last screenshot, a few seconds ago
 - Refused input does nothing. MCP tools return an error starting with "Stale observation" and `structuredContent.error` `stale_observation`; `/api/input` answers `409`. The agent takes a new screenshot and tries again.
 
 Keys and typing only check the active window. An agent that opens a menu and clicks an item without a screenshot in between gets the second click refused. `strict` also refuses input before the first screenshot; `off` checks nothing. Screenshots are shared by all clients: two agents on one desktop should pass `observation_id`.
+
+### Retries and cut-off actions
+
+Every action that changes the desktop, an MCP `click`, `move`, `drag`, `scroll`, `key`, `type`, `exec`, `write_file` or `clipboard_set` or a `POST /api/input`, is written into a journal before it runs. It gets an id such as `act_7`, in `_meta.action_id` of the MCP result or `actionId` of the HTTP answer.
+
+- Give an action an `idempotency_key` when doing it twice would hurt, such as submitting a form. If the answer gets lost and the agent sends the same call with the same key, the first result comes back and nothing runs again. The same key with other arguments is refused. A key whose action failed may be used again.
+- An action that was cut off, because vncd restarted, an `exec` timed out or you took over during an `exec`, is `uncertain`: it may or may not have happened. Its key is refused. The agent lists such actions with the MCP tool `actions` (`state: "uncertain"`), takes a screenshot, and settles each with `resolve_action` (`action_id`, `happened`).
+- `GET /api/journal?state=uncertain&limit=20` lists the journal over HTTP.
+
+The journal keeps the 500 newest actions in `journal.jsonl` under `VNCD_STATE_DIR`. It holds tools, ids, states and summaries; typed text and file contents are kept only in the results of actions with a key, at most 16 KiB each.
 
 ### A desktop for a person or for an agent
 

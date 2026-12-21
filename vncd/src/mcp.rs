@@ -59,6 +59,15 @@ pub fn tools() -> Value {
     let mut tools = tool_list();
     if let Some(list) = tools.as_array_mut() {
         for t in list {
+            if t["name"]
+                .as_str()
+                .is_some_and(|n| SIDE_EFFECTS.contains(&n))
+            {
+                t["inputSchema"]["properties"]["idempotency_key"] = json!({
+                    "type": "string",
+                    "description": "Give a retry the key of the first try: if that try ran, its result comes back and nothing runs again",
+                });
+            }
             t["inputSchema"]["properties"]["note"] = json!({
                 "type": "string",
                 "description": "Why you take this step, e.g. \"open the login form\". Shown in the activity log.",
@@ -201,6 +210,23 @@ fn tool_list() -> Value {
             "name": "clipboard_set",
             "description": "Put text on the desktop clipboard, ready to paste with ctrl+v.",
             "inputSchema": {"type": "object", "properties": {"text": {"type": "string"}}, "required": ["text"]},
+        },
+        {
+            "name": "actions",
+            "description": "List the journal of actions that changed the desktop, newest first: action_id, tool, state (dispatched, confirmed, failed, uncertain, reconciled), times and a summary. An uncertain action was cut off while it ran, by a vncd restart, a timeout or a take over: look at the screen and settle it with resolve_action before acting on what it did.",
+            "inputSchema": {"type": "object", "properties": {
+                "state": {"type": "string", "enum": ["dispatched", "confirmed", "failed", "uncertain", "reconciled"]},
+                "limit": {"type": "integer", "minimum": 1, "maximum": crate::journal::KEEP, "default": 20},
+            }},
+            "annotations": {"readOnlyHint": true},
+        },
+        {
+            "name": "resolve_action",
+            "description": "Settle an uncertain action after looking at the screen: happened true if it took effect, false if not.",
+            "inputSchema": {"type": "object", "properties": {
+                "action_id": {"type": "string"},
+                "happened": {"type": "boolean"},
+            }, "required": ["action_id", "happened"]},
         },
     ])
 }
@@ -447,8 +473,141 @@ fn clipboard_set_tool(hub: &ClipboardHub, args: Value) -> Value {
     text("done")
 }
 
+/// Tools that change the desktop: written in the journal before they run.
+pub const SIDE_EFFECTS: &[&str] = &[
+    "click",
+    "move",
+    "drag",
+    "scroll",
+    "key",
+    "type",
+    "exec",
+    "write_file",
+    "clipboard_set",
+];
+
+/// Run a tool, through the journal when it changes the desktop. `None`
+/// for an unknown tool.
+async fn call(state: Arc<AppState>, name: &str, mut args: Value) -> Option<Value> {
+    use crate::journal::{Begin, State};
+    match name {
+        "actions" => return Some(actions_tool(&state, args)),
+        "resolve_action" => return Some(resolve_tool(&state, args)),
+        _ => {}
+    }
+    if !SIDE_EFFECTS.contains(&name) {
+        return call_tool(state, name, args).await;
+    }
+    let key = match args
+        .as_object_mut()
+        .and_then(|o| o.remove("idempotency_key"))
+    {
+        None | Some(Value::Null) => None,
+        Some(Value::String(k)) => Some(k),
+        Some(_) => return Some(tool_error("idempotency_key must be a string".into())),
+    };
+    let observation = args
+        .get("observation_id")
+        .and_then(Value::as_str)
+        .map(String::from);
+    // Why the agent acts is not part of what it does.
+    let mut what = args.clone();
+    if let Some(o) = what.as_object_mut() {
+        o.remove("note");
+    }
+    let id = match state.journal.begin(
+        name,
+        &what,
+        key.as_deref(),
+        observation.as_deref(),
+        record::now_ms(),
+    ) {
+        Begin::Run(id) => id,
+        Begin::Replay(r) => {
+            let mut v = r.result.unwrap_or_else(|| {
+                text(format!(
+                    "{} already ran with this idempotency_key: {}",
+                    r.action_id,
+                    r.summary.unwrap_or_default()
+                ))
+            });
+            v["_meta"] = json!({"action_id": r.action_id, "replayed": true});
+            return Some(v);
+        }
+        Begin::Refuse(m) => return Some(tool_error(m)),
+    };
+    let mut r = call_tool(state.clone(), name, args).await?;
+    let cut =
+        r["structuredContent"]["timed_out"] == true || r["structuredContent"]["taken_over"] == true;
+    let ended = if cut {
+        State::Uncertain
+    } else if r["isError"] == true {
+        State::Failed
+    } else {
+        State::Confirmed
+    };
+    let summary = r["content"][0]["text"].as_str().unwrap_or("").to_string();
+    state
+        .journal
+        .finish(&id, ended, &summary, &r, record::now_ms());
+    r["_meta"] = json!({"action_id": id});
+    Some(r)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ActionsArgs {
+    state: Option<String>,
+    limit: Option<usize>,
+}
+
+fn actions_tool(state: &AppState, args: Value) -> Value {
+    let a: ActionsArgs = match parse(args) {
+        Ok(a) => a,
+        Err(e) => return e,
+    };
+    let filter = match a.state.as_deref() {
+        None => None,
+        Some(s) => match crate::journal::State::parse(s) {
+            Some(s) => Some(s),
+            None => return tool_error(format!("unknown state {s:?}")),
+        },
+    };
+    let list = state
+        .journal
+        .list(filter, a.limit.unwrap_or(20).min(crate::journal::KEEP));
+    let mut r = text(serde_json::to_string_pretty(&list).unwrap_or_default());
+    r["structuredContent"] = json!({ "actions": list });
+    r
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ResolveArgs {
+    action_id: String,
+    happened: bool,
+}
+
+fn resolve_tool(state: &AppState, args: Value) -> Value {
+    let a: ResolveArgs = match parse(args) {
+        Ok(a) => a,
+        Err(e) => return e,
+    };
+    match state
+        .journal
+        .resolve(&a.action_id, a.happened, record::now_ms())
+    {
+        Ok(rec) => {
+            let mut r = text(format!("{} resolved", rec.action_id));
+            r["structuredContent"] = json!(rec);
+            r
+        }
+        Err(e) => tool_error(e),
+    }
+}
+
 /// Run a tool. `None` for an unknown tool.
-async fn call(state: Arc<AppState>, name: &str, args: Value) -> Option<Value> {
+async fn call_tool(state: Arc<AppState>, name: &str, args: Value) -> Option<Value> {
     let agent: Arc<dyn Agent> = state.agent.clone();
     let gate: &dyn InputGate = state.as_ref();
     let recorder = state.recorder.clone();

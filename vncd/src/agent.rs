@@ -183,6 +183,8 @@ pub struct InputRequest {
     pub note: Option<String>,
     /// The screenshot the actions aim at; the latest when `None`.
     pub observation_id: Option<String>,
+    /// A retry with the key of a request that ran gets its answer back.
+    pub idempotency_key: Option<String>,
 }
 
 /// A low-level step for the backend.
