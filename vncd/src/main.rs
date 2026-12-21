@@ -205,6 +205,11 @@ async fn serve(cfg: Config, password_file: Option<std::path::PathBuf>) -> Result
         (None, _) => Arc::new(xagent::XAgent::default()),
     };
     let state = AppState::with_parts(cfg.clone(), desktop, agent, hub.clone());
+    if let Some(l) = cfg.token_limit()
+        && !state.tokens.list().is_empty()
+    {
+        warn!("{}", l.warning());
+    }
     state::spawn_health_monitor(state.clone());
     if !cfg.desktop.is_wayland() {
         xclip::spawn(state.clipboard.clone());
