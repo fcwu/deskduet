@@ -36,6 +36,11 @@ impl SessionEnd {
         Self(None)
     }
 
+    /// Ends once `rx` reads `true`.
+    pub fn from_receiver(rx: watch::Receiver<bool>) -> Self {
+        Self(Some(rx))
+    }
+
     pub async fn wait(mut self) {
         match &mut self.0 {
             Some(rx) => {

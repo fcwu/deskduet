@@ -25,6 +25,7 @@ mod settle;
 mod setup;
 mod state;
 mod supervisor;
+mod tokens;
 mod upload;
 mod vncinput;
 mod wait;
@@ -266,11 +267,13 @@ async fn serve(cfg: Config, password_file: Option<std::path::PathBuf>) -> Result
 async fn start_listeners(cfg: &Config, state: Arc<AppState>) -> Result<()> {
     let auth = web_auth(cfg);
     if let Some(a) = auth.clone() {
+        let sweep_state = state.clone();
         tokio::spawn(async move {
             let mut tick = tokio::time::interval(Duration::from_secs(3600));
             loop {
                 tick.tick().await;
                 a.sweep();
+                sweep_state.tokens.sweep(crate::record::now_ms());
             }
         });
     }

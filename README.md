@@ -296,6 +296,32 @@ Every action that changes the desktop, an MCP `click`, `move`, `drag`, `scroll`,
 
 The journal keeps the 500 newest actions in `journal.jsonl` under `VNCD_STATE_DIR`. It holds tools, ids, states and summaries; typed text and file contents are kept only in the results of actions with a key, at most 16 KiB each.
 
+### Agent tokens
+
+The web password opens everything: the page, every MCP tool, `exec`, files and Chromium with its cookies. Give agents tokens instead. Open the dock settings, choose Agent tokens, and make one per agent with only the scopes it needs:
+
+| Scope | Opens |
+|---|---|
+| `desktop:observe` | screenshots, the window list, `wait`, the action journal |
+| `desktop:act` | click, move, drag, scroll, keys, typing, `resolve_action` |
+| `browser:cdp` | the Browser API: all of Chromium, its cookies and saved passwords included |
+| `exec` | commands as the desktop user |
+| `file:read`, `file:write` | files in the home |
+| `clipboard:read`, `clipboard:write` | the clipboard |
+
+```shell
+claude mcp add --transport http desktop http://localhost:6080/api/mcp \
+  --header "Authorization: Bearer ddt_1a2b3c4d_..."
+```
+
+- A token opens only the agent API. It cannot open the page, take over or hand back, or manage tokens.
+- MCP lists only the tools a token allows; other calls get an error naming the missing scope, and HTTP answers `403`.
+- Tokens can expire. Revoking one on the same page cuts its agent off at once, open CDP connections included.
+- The journal records which token acted.
+- The same over HTTP: `GET /api/tokens`, `POST /api/tokens` with `{"label": "...", "scopes": [...], "expires_in_hours": 24}`, `DELETE /api/tokens/<id>`, with the web password.
+
+Tokens need `WEB_PASSWORD`; without it the agent API is open to everybody anyway. They are kept in `tokens.json` under `VNCD_STATE_DIR`, hashed; the token itself is shown once.
+
 ### A desktop for a person or for an agent
 
 DeskDuet has two uses, and `MODE` picks the defaults for each. Settings you give yourself always win, and `MODE` does not turn the agent API on or off; that stays `AGENT_API`.

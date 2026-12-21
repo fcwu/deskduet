@@ -290,6 +290,32 @@ agent 點的是它幾秒前在截圖裡看到的位置。這段時間如果那�
 
 journal 在 `VNCD_STATE_DIR` 下的 `journal.jsonl` 保留最新 500 筆。內容是工具、id、狀態和摘要；打字內容與檔案內容只會出現在帶 key 的動作結果裡，每筆最多 16 KiB。
 
+### Agent token
+
+網頁密碼什麼都能開：網頁、每個 MCP 工具、`exec`、檔案，以及帶著 cookie 的 Chromium。改發 token 給 agent。打開 dock 的設定，選 Agent tokens，每個 agent 做一把，只給它需要的 scope：
+
+| Scope | 開放 |
+|---|---|
+| `desktop:observe` | 截圖、視窗清單、`wait`、action journal |
+| `desktop:act` | 點擊、移動、拖曳、捲動、按鍵、打字、`resolve_action` |
+| `browser:cdp` | Browser API：整個 Chromium，包括 cookie 與儲存的密碼 |
+| `exec` | 以桌面使用者身分執行指令 |
+| `file:read`、`file:write` | home 裡的檔案 |
+| `clipboard:read`、`clipboard:write` | 剪貼簿 |
+
+```shell
+claude mcp add --transport http desktop http://localhost:6080/api/mcp \
+  --header "Authorization: Bearer ddt_1a2b3c4d_..."
+```
+
+- token 只能用 agent API。它打不開網頁、不能接手或交還，也不能管理 token。
+- MCP 只列出 token 允許的工具；其他呼叫會收到指出缺少哪個 scope 的錯誤，HTTP 回 `403`。
+- token 可以設定到期。在同一頁撤銷後，該 agent 立刻失去存取，已開的 CDP 連線也會斷。
+- journal 會記錄是哪把 token 做的動作。
+- 也可以用 HTTP：帶網頁密碼呼叫 `GET /api/tokens`、`POST /api/tokens`（`{"label": "...", "scopes": [...], "expires_in_hours": 24}`）、`DELETE /api/tokens/<id>`。
+
+token 需要 `WEB_PASSWORD`；沒有密碼時 agent API 本來就對所有人開放。token 以雜湊形式存在 `VNCD_STATE_DIR` 下的 `tokens.json`，本身只在建立時顯示一次。
+
 ### 給人用或給 agent 用的桌面
 
 DeskDuet 有兩種用法，`MODE` 為各自挑好預設值。你自己給的設定一律優先；`MODE` 不會開關 agent API，那仍由 `AGENT_API` 決定。

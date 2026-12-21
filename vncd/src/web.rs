@@ -33,6 +33,7 @@ use crate::mcp::{self, InputGate};
 use crate::record::{self, Who};
 use crate::rfbclient;
 use crate::state::{AppState, ResetOutcome};
+use crate::tokens::Grant;
 use crate::upload;
 use crate::vncinput;
 use crate::wait;
@@ -94,7 +95,28 @@ fn is_cross_site(headers: &HeaderMap) -> bool {
 
 /// Let a request through with a live session or the password, and answer
 /// everything else with 401: the login page for pages, nothing otherwise.
-async fn require_access(State(auth): State<Arc<Auth>>, mut req: Request, next: Next) -> Response {
+/// What `require_access` checks against.
+#[derive(Clone)]
+struct Access {
+    auth: Arc<Auth>,
+    tokens: Arc<crate::tokens::Tokens>,
+}
+
+/// Paths an agent token may use: the agent API.
+fn is_agent_path(p: &str) -> bool {
+    matches!(
+        p,
+        "/api/screenshot"
+            | "/api/input"
+            | "/api/journal"
+            | "/api/windows"
+            | "/api/wait"
+            | "/api/mcp"
+    ) || is_browser_path(p)
+}
+
+async fn require_access(State(access): State<Access>, mut req: Request, next: Next) -> Response {
+    let auth = access.auth;
     let path = req.uri().path().to_string();
     if path == "/api/login" {
         return next.run(req).await;
@@ -109,6 +131,7 @@ async fn require_access(State(auth): State<Arc<Auth>>, mut req: Request, next: N
         .find_map(|t| auth.use_session(t));
     if let Some(end) = end {
         req.extensions_mut().insert(end);
+        req.extensions_mut().insert(Grant::Person);
         return next.run(req).await;
     }
     let password = req
@@ -123,9 +146,26 @@ async fn require_access(State(auth): State<Arc<Auth>>, mut req: Request, next: N
                 .map(String::into_bytes)
         });
     if let Some(pw) = password {
+        if crate::tokens::Tokens::looks_like(&pw)
+            && let Some((grant, end)) = std::str::from_utf8(&pw)
+                .ok()
+                .and_then(|t| access.tokens.check(t, record::now_ms()))
+        {
+            if !is_agent_path(&path) {
+                return (
+                    StatusCode::FORBIDDEN,
+                    "agent tokens only open the agent API",
+                )
+                    .into_response();
+            }
+            req.extensions_mut().insert(end);
+            req.extensions_mut().insert(grant);
+            return next.run(req).await;
+        }
         match auth.guess(peer_ip(&req), &pw).await {
             Guess::Right => {
                 req.extensions_mut().insert(SessionEnd::never());
+                req.extensions_mut().insert(Grant::Person);
                 return next.run(req).await;
             }
             Guess::Wrong => {}
@@ -161,6 +201,26 @@ fn url_token(uri: &axum::http::Uri) -> Option<String> {
         .ok()?
         .0
         .remove("token")
+}
+
+/// Who sent a request: an agent token's grant, or the person.
+struct GrantOf(Grant);
+
+impl<S: Send + Sync> axum::extract::FromRequestParts<S> for GrantOf {
+    type Rejection = std::convert::Infallible;
+
+    async fn from_request_parts(
+        parts: &mut axum::http::request::Parts,
+        _: &S,
+    ) -> Result<Self, Self::Rejection> {
+        Ok(GrantOf(
+            parts
+                .extensions
+                .get::<Grant>()
+                .cloned()
+                .unwrap_or(Grant::Person),
+        ))
+    }
 }
 
 /// Ends a WebSocket when the session that opened it ends.
@@ -341,6 +401,8 @@ fn app_with(
         .route("/devtools/{*rest}", any(api_browser))
         .route_layer(middleware::from_fn_with_state(ctx.clone(), agent_guard));
     let type_route = Router::new()
+        .route("/api/tokens", get(api_tokens).post(api_tokens_post))
+        .route("/api/tokens/{id}", axum::routing::delete(api_token_delete))
         .route("/api/type", post(api_type))
         .route("/api/control", get(api_control).put(api_control_put))
         .route_layer(middleware::from_fn(type_guard));
@@ -369,7 +431,11 @@ fn app_with(
         .fallback_service(frontend)
         .with_state(ctx);
     if let Some(a) = auth {
-        router = router.layer(middleware::from_fn_with_state(a, require_access));
+        let access = Access {
+            auth: a,
+            tokens: state.tokens.clone(),
+        };
+        router = router.layer(middleware::from_fn_with_state(access, require_access));
     }
     let root = state.cfg.relative_url_root.clone();
     // Rewriting has to happen before routing, so it wraps the router.
@@ -624,6 +690,29 @@ async fn agent_guard(State(ctx): State<Ctx>, req: Request, next: Next) -> Respon
     if !ctx.state.cfg.agent_api {
         return StatusCode::NOT_FOUND.into_response();
     }
+    if let Some(grant) = req.extensions().get::<Grant>() {
+        use crate::tokens::Scope;
+        let path = req.uri().path();
+        let needs = match path {
+            "/api/input" => Some(Scope::DesktopAct),
+            "/api/mcp" => None,
+            p if is_browser_path(p) => Some(Scope::BrowserCdp),
+            _ => Some(Scope::DesktopObserve),
+        };
+        if let Some(scope) = needs
+            && !grant.allows(scope)
+        {
+            let status = StatusCode::FORBIDDEN;
+            return (
+                status,
+                Json(json!({
+                    "code": status.as_u16(),
+                    "errorMessage": format!("this agent token does not allow {}", scope.name()),
+                })),
+            )
+                .into_response();
+        }
+    }
     let h = req.headers();
     if let Some(origin) = h.get(header::ORIGIN) {
         let host = h.get(header::HOST).and_then(|v| v.to_str().ok());
@@ -770,7 +859,11 @@ async fn api_control_put(State(ctx): State<Ctx>, body: axum::body::Bytes) -> Res
     control_answer(&ctx)
 }
 
-async fn api_input(State(ctx): State<Ctx>, body: axum::body::Bytes) -> Response {
+async fn api_input(
+    State(ctx): State<Ctx>,
+    GrantOf(grant): GrantOf,
+    body: axum::body::Bytes,
+) -> Response {
     use crate::journal::{Begin, State as Ended};
     if ctx.state.taken_over() {
         return taken_over();
@@ -788,10 +881,12 @@ async fn api_input(State(ctx): State<Ctx>, body: axum::body::Bytes) -> Response 
         &what,
         req.idempotency_key.as_deref(),
         req.observation_id.as_deref(),
+        grant.label(),
         record::now_ms(),
     ) {
         Begin::Run(id) => id,
         Begin::Replay(r) => {
+            let r = *r;
             let mut v = r.result.unwrap_or_else(|| json!({"code": 200}));
             v["actionId"] = json!(r.action_id);
             v["replayed"] = json!(true);
@@ -823,6 +918,96 @@ async fn api_input(State(ctx): State<Ctx>, body: axum::body::Bytes) -> Response 
         .journal
         .finish(&id, ended, &summary, &v, record::now_ms());
     (status, Json(v)).into_response()
+}
+
+/// Only the person manages agent tokens, and only behind a web password:
+/// without one anybody can do everything and a token limits nothing.
+fn token_admin_error(ctx: &Ctx, grant: &Grant) -> Option<Response> {
+    let refuse = |status: StatusCode, msg: &str| {
+        Some(
+            (
+                status,
+                Json(json!({"code": status.as_u16(), "errorMessage": msg})),
+            )
+                .into_response(),
+        )
+    };
+    if ctx.auth.is_none() {
+        return refuse(
+            StatusCode::CONFLICT,
+            "agent tokens need WEB_PASSWORD: without it the agent API is open to everybody",
+        );
+    }
+    if *grant != Grant::Person {
+        return refuse(StatusCode::FORBIDDEN, "an agent token cannot manage tokens");
+    }
+    None
+}
+
+/// `GET /api/tokens`: the agent tokens, without their secrets.
+async fn api_tokens(State(ctx): State<Ctx>, GrantOf(grant): GrantOf) -> Response {
+    if let Some(r) = token_admin_error(&ctx, &grant) {
+        return r;
+    }
+    let scopes: Vec<String> = crate::tokens::Scope::ALL.iter().map(|s| s.name()).collect();
+    Json(json!({"code": 200, "data": {"tokens": ctx.state.tokens.list(), "scopes": scopes}}))
+        .into_response()
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TokenRequest {
+    label: String,
+    scopes: std::collections::BTreeSet<crate::tokens::Scope>,
+    /// Hours until the token stops working; never when left out.
+    expires_in_hours: Option<u64>,
+}
+
+/// `POST /api/tokens`: make a token. The answer holds it; it is not kept.
+async fn api_tokens_post(
+    State(ctx): State<Ctx>,
+    GrantOf(grant): GrantOf,
+    body: axum::body::Bytes,
+) -> Response {
+    if let Some(r) = token_admin_error(&ctx, &grant) {
+        return r;
+    }
+    let req: TokenRequest = match serde_json::from_slice(&body) {
+        Ok(r) => r,
+        Err(e) => return api_error(StatusCode::BAD_REQUEST, &e.into()),
+    };
+    let now = record::now_ms();
+    let expires = req
+        .expires_in_hours
+        .map(|h| now.saturating_add(h.saturating_mul(3_600_000)));
+    match ctx
+        .state
+        .tokens
+        .create(&req.label, req.scopes, expires, now)
+    {
+        Ok((tok, secret)) => {
+            info!("agent token {} ({:?}) made", tok.id, tok.label);
+            Json(json!({"code": 200, "data": {"token": secret, "info": tok}})).into_response()
+        }
+        Err(e) => api_error(StatusCode::BAD_REQUEST, &anyhow::anyhow!(e)),
+    }
+}
+
+/// `DELETE /api/tokens/{id}`: revoke a token and close its connections.
+async fn api_token_delete(
+    State(ctx): State<Ctx>,
+    GrantOf(grant): GrantOf,
+    axum::extract::Path(id): axum::extract::Path<String>,
+) -> Response {
+    if let Some(r) = token_admin_error(&ctx, &grant) {
+        return r;
+    }
+    if ctx.state.tokens.revoke(&id) {
+        info!("agent token {id} revoked");
+        StatusCode::NO_CONTENT.into_response()
+    } else {
+        StatusCode::NOT_FOUND.into_response()
+    }
 }
 
 /// `GET /api/journal?state=uncertain&limit=20`: the action journal.
@@ -1069,8 +1254,12 @@ async fn api_action_frame(
     }
 }
 
-async fn api_mcp(State(ctx): State<Ctx>, body: axum::body::Bytes) -> Response {
-    match mcp::handle(ctx.state.clone(), &body).await {
+async fn api_mcp(
+    State(ctx): State<Ctx>,
+    GrantOf(grant): GrantOf,
+    body: axum::body::Bytes,
+) -> Response {
+    match mcp::handle(ctx.state.clone(), &body, &grant).await {
         Some(reply) => Json(reply).into_response(),
         None => StatusCode::ACCEPTED.into_response(),
     }
@@ -2772,6 +2961,155 @@ mod tests {
                 .await
                 .0,
             StatusCode::BAD_REQUEST
+        );
+    }
+
+    async fn make_token(svc: &axum::routing::RouterIntoService<Body>, scopes: &[&str]) -> String {
+        let body = json!({"label": "test agent", "scopes": scopes}).to_string();
+        let (status, _, b) = send(
+            svc,
+            "POST",
+            "/api/tokens",
+            &[JSON, ("authorization", "Bearer pw")],
+            &body,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&b));
+        as_json(&b)["data"]["token"].as_str().unwrap().to_string()
+    }
+
+    #[tokio::test]
+    async fn agent_tokens_open_only_their_scopes() {
+        let (svc, agent, _d) = agent_setup(&[
+            ("AGENT_API", "true"),
+            ("MODE", "agent"),
+            ("WEB_PASSWORD", "pw"),
+        ]);
+        let look = make_token(&svc, &["desktop:observe"]).await;
+        let bearer = format!("Bearer {look}");
+        let auth = ("authorization", bearer.as_str());
+        assert_eq!(
+            send(&svc, "GET", "/api/screenshot", &[auth], "").await.0,
+            StatusCode::OK
+        );
+        let click = r#"{"actions":[{"type":"click","x":5,"y":6}]}"#;
+        let (status, _, b) = send(&svc, "POST", "/api/input", &[JSON, auth], click).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert!(String::from_utf8_lossy(&b).contains("desktop:act"));
+        assert_eq!(agent.steps.lock().unwrap().len(), 0);
+        // Only the agent API, and no CDP without browser:cdp.
+        assert_eq!(
+            send(&svc, "GET", "/api/state", &[auth], "").await.0,
+            StatusCode::FORBIDDEN
+        );
+        assert_eq!(
+            send(&svc, "GET", "/api/tokens", &[auth], "").await.0,
+            StatusCode::FORBIDDEN
+        );
+        assert_eq!(
+            send(&svc, "GET", "/api/browser/json/version", &[auth], "")
+                .await
+                .0,
+            StatusCode::FORBIDDEN
+        );
+        let control = r#"{"by":"agent"}"#;
+        assert_eq!(
+            send(&svc, "PUT", "/api/control", &[JSON, auth], control)
+                .await
+                .0,
+            StatusCode::FORBIDDEN
+        );
+        // MCP lists and runs only what the token allows.
+        let list = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}).to_string();
+        let (_, _, b) = send(&svc, "POST", "/api/mcp", &[JSON, auth], &list).await;
+        let names: Vec<String> = as_json(&b)["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| t["name"].as_str().unwrap().to_string())
+            .collect();
+        assert_eq!(names, ["screenshot", "list_windows", "wait", "actions"]);
+        let call = json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call",
+            "params": {"name": "exec", "arguments": {"command": "true"}}})
+        .to_string();
+        let (_, _, b) = send(&svc, "POST", "/api/mcp", &[JSON, auth], &call).await;
+        let r = &as_json(&b)["result"];
+        assert_eq!(r["isError"], true);
+        assert!(r["content"][0]["text"].as_str().unwrap().contains("exec"));
+
+        // A token that may act; its label goes into the journal.
+        let act = make_token(&svc, &["desktop:observe", "desktop:act"]).await;
+        let bearer2 = format!("Bearer {act}");
+        let auth2 = ("authorization", bearer2.as_str());
+        let (status, _, b) = send(&svc, "POST", "/api/input", &[JSON, auth2], click).await;
+        assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&b));
+        let (_, _, b) = send(&svc, "GET", "/api/journal", &[auth2], "").await;
+        assert_eq!(as_json(&b)["data"]["actions"][0]["agent"], "test agent");
+
+        // Revoked: refused.
+        let (_, _, b) = send(
+            &svc,
+            "GET",
+            "/api/tokens",
+            &[("authorization", "Bearer pw")],
+            "",
+        )
+        .await;
+        let listed = as_json(&b)["data"]["tokens"].clone();
+        assert_eq!(listed.as_array().unwrap().len(), 2);
+        assert!(
+            !listed
+                .to_string()
+                .contains(look.rsplit('_').next().unwrap())
+        );
+        let id = listed[0]["id"].as_str().unwrap().to_string();
+        let (status, _, _) = send(
+            &svc,
+            "DELETE",
+            &format!("/api/tokens/{id}"),
+            &[JSON, ("authorization", "Bearer pw")],
+            "",
+        )
+        .await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+        assert_eq!(
+            send(&svc, "GET", "/api/screenshot", &[auth], "").await.0,
+            StatusCode::UNAUTHORIZED
+        );
+        // A bad token is a wrong password.
+        let bad = ("authorization", "Bearer ddt_00000000_nope");
+        assert_eq!(
+            send(&svc, "GET", "/api/screenshot", &[bad], "").await.0,
+            StatusCode::UNAUTHORIZED
+        );
+    }
+
+    #[tokio::test]
+    async fn tokens_need_a_web_password() {
+        let (svc, _a, _d) = agent_setup(&[("AGENT_API", "true"), ("MODE", "agent")]);
+        let body = json!({"label": "x", "scopes": ["exec"]}).to_string();
+        assert_eq!(
+            send(&svc, "POST", "/api/tokens", &[JSON], &body).await.0,
+            StatusCode::CONFLICT
+        );
+        let bad = json!({"label": "x", "scopes": ["root"]}).to_string();
+        let (svc, _a, _d) = agent_setup(&[("AGENT_API", "true"), ("WEB_PASSWORD", "pw")]);
+        let pw = ("authorization", "Bearer pw");
+        assert_eq!(
+            send(&svc, "POST", "/api/tokens", &[JSON, pw], &bad).await.0,
+            StatusCode::BAD_REQUEST
+        );
+        assert_eq!(
+            send(
+                &svc,
+                "POST",
+                "/api/tokens",
+                &[JSON, pw, ("sec-fetch-site", "cross-site")],
+                &body
+            )
+            .await
+            .0,
+            StatusCode::FORBIDDEN
         );
     }
 

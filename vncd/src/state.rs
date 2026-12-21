@@ -161,6 +161,8 @@ pub struct AppState {
     pub observations: crate::observe::Observations,
     /// Agent actions that change the desktop.
     pub journal: crate::journal::Journal,
+    /// Agent tokens, used when `WEB_PASSWORD` is set.
+    pub tokens: Arc<crate::tokens::Tokens>,
 }
 
 #[derive(Debug, serde::Serialize, PartialEq)]
@@ -225,6 +227,7 @@ impl AppState {
     ) -> Arc<Self> {
         let (event, _) = watch::channel(0);
         let journal = crate::journal::Journal::open(&cfg.state_dir);
+        let tokens = Arc::new(crate::tokens::Tokens::open(&cfg.state_dir));
         Arc::new_cyclic(|me: &std::sync::Weak<Self>| {
             let recorder = Recorder::new(cfg.record.clone(), agent.clone());
             let control = (cfg.mode == Mode::Agent).then(Control::default);
@@ -253,6 +256,7 @@ impl AppState {
                 control,
                 observations: Default::default(),
                 journal,
+                tokens,
             }
         })
     }
