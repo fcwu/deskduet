@@ -15,4 +15,4 @@
 
 ## 4. Check
 
-- [ ] 4.1 On a built xfce4 image with the benchmark page: snapshot without the password value; clicks land in a nested iframe, a cross-site iframe, open and closed shadow roots and a portal after scrolling; a covered button is refused; a fill sets a field; a ref from an older snapshot is refused
+- [x] 4.1 On a built xfce4 image with the benchmark page: snapshot without the password value; clicks land in a nested iframe, a cross-site iframe, open and closed shadow roots and a portal after scrolling; a covered button is refused; a fill sets a field; a ref from an older snapshot is refused
