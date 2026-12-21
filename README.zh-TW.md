@@ -308,8 +308,8 @@ agent 用 agent token 時，核准才擋得住 agent 自己核准自己。用網
 |---|---|---|---|
 | `desktop:observe` | 截圖、視窗清單、等待畫面變化、action journal | `screenshot`、`list_windows`、`wait`、`actions` |  |
 | `desktop:act` | 桌面上的滑鼠與鍵盤，包括在 terminal 打字 | `click`、`move`、`drag`、`scroll`、`key`、`type`、`resolve_action` | 是 |
-| `browser:observe` | 以 accessibility snapshot 讀網頁 | `browser_snapshot` |  |
-| `browser:act` | 透過 snapshot ref 操作網頁 | `browser_click_ref`、`browser_fill_ref` |  |
+| `browser:observe` | 以 accessibility snapshot 讀網頁 | `browser_snapshot`、`browser_wait` |  |
+| `browser:act` | 透過 snapshot ref 操作網頁 | `browser_click_ref`、`browser_fill_ref`、`browser_run` |  |
 | `browser:cdp` | `/api/browser` 的 Browser API：整個 Chromium，包括 cookie 與儲存的密碼 | — | 是 |
 | `exec` | 以桌面使用者身分執行指令 | `exec` | 是 |
 | `file:read` | 讀 home 裡的檔案 | `read_file` |  |
