@@ -18,4 +18,4 @@
 
 ## 4. Check
 
-- [ ] 4.1 On a built xfce4 image in `MODE=agent`: a CDP client is cut off on take over and refused until the hand back; `exec sleep 60` ends when the person takes over
+- [x] 4.1 On a built xfce4 image in `MODE=agent`: a CDP client is cut off on take over and refused until the hand back; `exec sleep 60` ends when the person takes over
