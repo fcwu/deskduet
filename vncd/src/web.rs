@@ -3337,13 +3337,23 @@ mod tests {
         .0
     }
 
-    #[tokio::test]
+    #[tokio::test(flavor = "multi_thread")]
     async fn an_approval_runs_exactly_its_call_once() {
-        let (svc, agent, d) = agent_setup(&[
+        crate::procs::become_subreaper();
+        crate::procs::start_reaper().unwrap();
+        let (state, fake, d) = setup(&[
             ("AGENT_API", "true"),
             ("MODE", "agent"),
             ("APPROVAL_REQUIRED", "exec,click"),
         ]);
+        // `exec` runs in the desktop user's home: a temporary directory, so
+        // the test needs no access to /root and runs without root.
+        let mut cfg = state.cfg.clone();
+        cfg.home = d.path().to_path_buf();
+        let agent = Arc::new(FakeAgent::default());
+        let state = AppState::with_agent(cfg, fake, agent.clone());
+        let auth = web_auth(&state.cfg);
+        let svc = app(state, auth);
         let home = d.path().to_string_lossy().to_string();
         let a_path = format!("{home}/a.txt");
         let b_path = format!("{home}/b.txt");
