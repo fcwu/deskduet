@@ -30,3 +30,16 @@ vncd SHALL keep tokens in `tokens.json` in `VNCD_STATE_DIR` with mode 0600, hold
 #### Scenario: No web password
 - **WHEN** vncd runs without `WEB_PASSWORD` and the page posts to `/api/tokens`
 - **THEN** the response is 409
+
+### Requirement: Saying when tokens cannot limit an agent
+vncd SHALL warn the person when an agent token can reach the web password through the desktop: the desktop runs as root, or as another user whose `PASSWORD` is the default and so opens `sudo`. The token API SHALL report the reason as `limit` with a `limit_warning` text, `tokens.html` SHALL show it, and vncd SHALL log it when a token is made and at start when tokens exist.
+
+#### Scenario: Root desktop
+- **GIVEN** `WEB_PASSWORD` is set and `USER` is root
+- **WHEN** the person opens the Agent tokens page
+- **THEN** the page warns that a token that can type, run commands, write files or use raw CDP can act as the person
+
+#### Scenario: Separate user with its own sudo password
+- **GIVEN** `USER` is another account and `PASSWORD` is not the default
+- **WHEN** the person lists tokens
+- **THEN** `limit` is null and the page shows no warning
