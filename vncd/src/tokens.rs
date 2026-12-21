@@ -446,10 +446,9 @@ mod tests {
             .create("kept", scopes(&[Scope::FileRead]), None, 1)
             .unwrap();
         let file = std::fs::read_to_string(dir.path().join(FILE)).unwrap();
-        assert!(
-            !file.contains(secret.rsplit('_').next().unwrap()),
-            "secret not on disk"
-        );
+        // The secret may itself hold underscores.
+        let raw = secret.strip_prefix(&format!("ddt_{}_", tok.id)).unwrap();
+        assert!(!file.contains(raw), "secret not on disk");
         use std::os::unix::fs::PermissionsExt;
         let mode = std::fs::metadata(dir.path().join(FILE))
             .unwrap()

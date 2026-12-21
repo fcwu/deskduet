@@ -3209,11 +3209,8 @@ mod tests {
         .await;
         let listed = as_json(&b)["data"]["tokens"].clone();
         assert_eq!(listed.as_array().unwrap().len(), 2);
-        assert!(
-            !listed
-                .to_string()
-                .contains(look.rsplit('_').next().unwrap())
-        );
+        // ddt_ and an 8-digit id come before the secret.
+        assert!(!listed.to_string().contains(&look[13..]));
         let id = listed[0]["id"].as_str().unwrap().to_string();
         let (status, _, _) = send(
             &svc,
