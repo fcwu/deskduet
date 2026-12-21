@@ -276,10 +276,11 @@ fn tool_list() -> Value {
         },
         {
             "name": "browser_task_start",
-            "description": "Open a browser task: a new tab only this task acts on. isolated_context (the default) starts with no cookies or sign-ins and is thrown away when the task stops; shared_profile uses the browser's own profile with its sign-ins. Neither is a sandbox. Pass the task id to browser_snapshot, browser_click_ref, browser_fill_ref and browser_run.",
+            "description": "Open a browser task: a new tab only this task acts on. isolated_context (the default) starts with no cookies or sign-ins and is thrown away when the task stops; shared_profile uses the browser's own profile with its sign-ins; profile names a profile the person set up, with its own sign-ins. None is a sandbox. Pass the task id to browser_snapshot, browser_click_ref, browser_fill_ref and browser_run.",
             "inputSchema": {"type": "object", "properties": {
                 "name": {"type": "string", "description": "What the task is for, shown to the person"},
-                "isolation": {"type": "string", "enum": ["isolated_context", "shared_profile"], "default": "isolated_context"},
+                "isolation": {"type": "string", "enum": ["isolated_context", "shared_profile", "named_profile"], "default": "isolated_context"},
+                "profile": {"type": "string", "description": "A name from BROWSER_PROFILES: the task opens in that profile's own Chromium, which keeps its sign-ins between tasks and restarts"},
                 "url": {"type": "string", "default": "about:blank"},
             }, "required": ["name"]},
         },
@@ -527,11 +528,20 @@ async fn wait_approval_tool(state: &Arc<AppState>, args: Value) -> Value {
     })
 }
 
+/// The browser a task's tabs are in: a named profile's, or the default.
+fn browser_of(state: &AppState, task: Option<&str>) -> Arc<crate::browser::Browser> {
+    task.and_then(|t| state.tasks.profile_of(t))
+        .flatten()
+        .and_then(|p| state.profiles.get(&p).cloned())
+        .unwrap_or_else(|| state.browser.clone())
+}
+
 async fn browser_tool(state: &Arc<AppState>, name: &str, args: Value) -> Value {
-    if let Err(e) = state.browser.ensure().await {
+    let browser = browser_of(state, args.get("task").and_then(Value::as_str));
+    if let Err(e) = browser.ensure().await {
         return tool_error(format!("Chromium is not running: {e}"));
     }
-    let port = state.browser.port();
+    let port = browser.port();
     let s = |k: &str| args.get(k).and_then(Value::as_str);
     let snaps = &state.snapshots;
     let tabs = crate::snapshot::pages(port).await.unwrap_or_default();
@@ -612,6 +622,7 @@ async fn browser_task_start_tool(state: &Arc<AppState>, args: Value, agent: Opti
         name: String,
         isolation: Option<crate::tasks::Isolation>,
         url: Option<String>,
+        profile: Option<String>,
     }
     let req: Req = match serde_json::from_value(args) {
         Ok(r) => r,
@@ -620,22 +631,53 @@ async fn browser_task_start_tool(state: &Arc<AppState>, args: Value, agent: Opti
     if let Err(e) = state.tasks.check_room() {
         return tool_error(e);
     }
-    if let Err(e) = state.browser.ensure().await {
+    use crate::tasks::Isolation;
+    let (isolation, browser) = match (&req.profile, req.isolation) {
+        (Some(p), None | Some(Isolation::NamedProfile)) => match state.profiles.get(p) {
+            Some(b) => (Isolation::NamedProfile, b.clone()),
+            None => {
+                return tool_error(format!(
+                    "no browser profile {p:?}; BROWSER_PROFILES names: {}",
+                    state
+                        .profiles
+                        .keys()
+                        .cloned()
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ));
+            }
+        },
+        (Some(_), Some(_)) => {
+            return tool_error("a profile task is always isolation named_profile".into());
+        }
+        (None, Some(Isolation::NamedProfile)) => {
+            return tool_error("isolation named_profile needs a profile".into());
+        }
+        (None, i) => (
+            i.unwrap_or(Isolation::IsolatedContext),
+            state.browser.clone(),
+        ),
+    };
+    if let Err(e) = browser.ensure().await {
         return tool_error(format!("Chromium is not running: {e}"));
     }
-    let isolation = req
-        .isolation
-        .unwrap_or(crate::tasks::Isolation::IsolatedContext);
     let url = req.url.unwrap_or_else(|| "about:blank".into());
-    let isolated = isolation == crate::tasks::Isolation::IsolatedContext;
-    let (tab, context) = match crate::snapshot::new_tab(state.browser.port(), &url, isolated).await
-    {
+    let isolated = isolation == Isolation::IsolatedContext;
+    let (tab, context) = match crate::snapshot::new_tab(browser.port(), &url, isolated).await {
         Ok(r) => r,
         Err(e) => return tool_error(format!("cannot open a tab: {e:#}")),
     };
-    let t = state
-        .tasks
-        .add(&req.name, isolation, context, tab, agent, record::now_ms());
+    let t = state.tasks.add(
+        &req.name,
+        crate::tasks::Opened {
+            isolation,
+            context,
+            profile: req.profile,
+            page: tab,
+        },
+        agent,
+        record::now_ms(),
+    );
     state.notify();
     let iso = serde_json::to_value(isolation).unwrap_or_default();
     json!({
@@ -662,8 +704,13 @@ async fn browser_task_stop_tool(state: &Arc<AppState>, args: Value) -> Value {
 
 /// Close a stopped task's tabs and context.
 pub async fn stop_task_tabs(state: &AppState, t: &crate::tasks::Task) {
+    let browser = t
+        .profile
+        .as_ref()
+        .and_then(|p| state.profiles.get(p).cloned())
+        .unwrap_or_else(|| state.browser.clone());
     if let Err(e) =
-        crate::snapshot::close_tabs(state.browser.port(), &t.pages, t.context.as_deref()).await
+        crate::snapshot::close_tabs(browser.port(), &t.pages, t.context.as_deref()).await
     {
         tracing::warn!("browser task {}: cannot close its tabs: {e:#}", t.id);
     }
@@ -692,10 +739,11 @@ async fn browser_run_tool(state: &Arc<AppState>, args: Value, agent: Option<&str
     if from >= req.steps.len() {
         return tool_error(format!("from must be below {}", req.steps.len()));
     }
-    if let Err(e) = state.browser.ensure().await {
+    let browser = browser_of(state, req.task.as_deref());
+    if let Err(e) = browser.ensure().await {
         return tool_error(format!("Chromium is not running: {e}"));
     }
-    let open: Vec<String> = crate::snapshot::pages(state.browser.port())
+    let open: Vec<String> = crate::snapshot::pages(browser.port())
         .await
         .unwrap_or_default()
         .into_iter()
@@ -721,6 +769,7 @@ async fn browser_run_tool(state: &Arc<AppState>, args: Value, agent: Option<&str
         steps: req.steps,
         from,
         page,
+        port: browser.port(),
         approval_id: req.approval_id,
         agent,
     }
@@ -835,9 +884,18 @@ pub async fn handle(
             } else {
                 name
             };
-            if let Some(scope) = crate::tokens::Scope::for_tool(target)
-                && !grant.allows(scope)
-            {
+            // Named profiles keep sign-ins: they need a scope of their own.
+            let profiled = target.starts_with("browser_")
+                && (args["profile"].as_str().is_some()
+                    || args["task"]
+                        .as_str()
+                        .and_then(|t| state.tasks.profile_of(t))
+                        .flatten()
+                        .is_some());
+            let needs = crate::tokens::Scope::for_tool(target)
+                .into_iter()
+                .chain(profiled.then_some(crate::tokens::Scope::BrowserProfiles));
+            if let Some(scope) = needs.into_iter().find(|s| !grant.allows(*s)) {
                 return Some(result(
                     id,
                     tool_error(format!(

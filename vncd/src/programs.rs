@@ -242,6 +242,28 @@ pub fn browser(cfg: &Config) -> ProgramSpec {
     p
 }
 
+/// First DevTools port of the named browser profiles.
+pub const PROFILE_PORT_BASE: u16 = 9230;
+
+/// Where a named browser profile keeps its data.
+pub fn profile_dir(cfg: &Config, name: &str) -> PathBuf {
+    cfg.home.join(".config/deskduet/profiles").join(name)
+}
+
+/// A Chromium of its own for the named profile `name`, serving DevTools on
+/// `port` only; the Browser API stays on the default browser.
+pub fn browser_profile(cfg: &Config, name: &str, port: u16) -> ProgramSpec {
+    let mut p = browser(cfg);
+    p.name = format!("chromium-{name}");
+    p.env.retain(|(k, _)| k != BROWSER_API_ENV);
+    p.argv.push(format!(
+        "--user-data-dir={}",
+        profile_dir(cfg, name).display()
+    ));
+    p.argv.push(format!("--remote-debugging-port={port}"));
+    p
+}
+
 /// GNOME Shell gives Xwayland a cookie file with a random name in the
 /// runtime directory. `vncd` keeps this link pointing at the current one,
 /// so X11 programs started outside the shell can connect.

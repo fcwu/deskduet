@@ -38,6 +38,9 @@ pub enum Scope {
     /// Clicks and fills on browser snapshot refs.
     #[serde(rename = "browser:act")]
     BrowserAct,
+    /// Tasks in named browser profiles, which keep their sign-ins.
+    #[serde(rename = "browser:profiles")]
+    BrowserProfiles,
     /// The Browser API: all of Chromium over CDP, its cookies included.
     #[serde(rename = "browser:cdp")]
     BrowserCdp,
@@ -55,11 +58,12 @@ pub enum Scope {
 }
 
 impl Scope {
-    pub const ALL: [Scope; 10] = [
+    pub const ALL: [Scope; 11] = [
         Scope::DesktopObserve,
         Scope::DesktopAct,
         Scope::BrowserObserve,
         Scope::BrowserAct,
+        Scope::BrowserProfiles,
         Scope::BrowserCdp,
         Scope::Exec,
         Scope::FileRead,

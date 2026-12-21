@@ -3550,6 +3550,51 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn named_profiles_need_their_own_scope() {
+        let (svc, _agent, _d) = agent_setup(&[
+            ("AGENT_API", "true"),
+            ("MODE", "agent"),
+            ("WEB_PASSWORD", "pw"),
+            ("BROWSER_PROFILES", "work"),
+        ]);
+        let pw = ("authorization", "Bearer pw");
+        let body =
+            json!({"label": "web", "scopes": ["browser:observe", "browser:act"]}).to_string();
+        let (_, _, b) = send(&svc, "POST", "/api/tokens", &[JSON, pw], &body).await;
+        let bearer = format!("Bearer {}", as_json(&b)["data"]["token"].as_str().unwrap());
+        let call = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {
+            "name": "browser_task_start", "arguments": {"name": "mail", "profile": "work"}}})
+        .to_string();
+        let (_, _, b) = send(
+            &svc,
+            "POST",
+            "/api/mcp",
+            &[JSON, ("authorization", bearer.as_str())],
+            &call,
+        )
+        .await;
+        let r = &as_json(&b)["result"];
+        assert_eq!(r["isError"], true);
+        assert!(
+            r["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .contains("browser:profiles"),
+            "{r}"
+        );
+        // An unknown profile is refused before any browser starts.
+        let call = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {
+            "name": "browser_task_start", "arguments": {"name": "x", "profile": "home"}}})
+        .to_string();
+        let (_, _, b) = send(&svc, "POST", "/api/mcp", &[JSON, pw], &call).await;
+        let r = &as_json(&b)["result"];
+        assert!(
+            r["content"][0]["text"].as_str().unwrap().contains("work"),
+            "{r}"
+        );
+    }
+
+    #[tokio::test]
     async fn approvals_over_http_and_tokens() {
         let (svc, agent, _d) = agent_setup(&[
             ("AGENT_API", "true"),
