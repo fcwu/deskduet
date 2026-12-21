@@ -114,7 +114,6 @@ docker run -d -p 6080:80 \
 | `BROWSER_PROFILES` | Names of browser profiles agents can open tasks in, separated by commas, such as `work,shop`: lowercase letters, digits and `-`, at most 8. Each is its own Chromium that keeps its sign-ins in `~/.config/deskduet/profiles/<name>`. Default none |
 | `APPROVAL_REQUIRED` | Tools whose every agent call waits for the person's approval: any of `click`, `move`, `drag`, `scroll`, `key`, `type`, `exec`, `write_file`, `clipboard_set`, `browser_click_ref`, `browser_fill_ref`, separated by commas. Default none |
 | `VNCD_STATE_DIR` | `/var/lib/deskduet` | Where vncd keeps the action journal; see [Retries and cut-off actions](#retries-and-cut-off-actions) |
-| `TAKE_OVER_STRICT` | `true` | With `MODE=agent`, a take over also refuses the Browser API, closes its open connections and kills a running `exec` command; `false` leaves them alone; see [What a take over stops](#what-a-take-over-stops) |
 | `TOP_BAR` | `control,recording,activity` with `MODE=agent` | Show the top bar instead of the dock on every page, e.g. `activity,logout`, `all` or `none`; see [Top bar](#top-bar) |
 | `RECORD` | `off`, or `agent` with `MODE=agent` | Record the screen around input: `agent` for agent input, `all` for the person's input too, `off` for nothing; see [Activity log](#activity-log) |
 | `RECORD_TEXT` | `false` | `true` stores typed text in the activity log; otherwise only how many characters were typed |
@@ -364,7 +363,7 @@ With `MODE=agent`, either the agent or you control the desktop. It starts with t
 
 #### What a take over stops
 
-An agent can change the desktop in more than one way. With the default `TAKE_OVER_STRICT=true`, a take over stops all of them:
+An agent can change the desktop in more than one way. A take over stops all of them:
 
 | Way | While you are in control |
 |---|---|
@@ -374,7 +373,7 @@ An agent can change the desktop in more than one way. With the default `TAKE_OVE
 | Browser API (`/api/browser`, `/json`, `/devtools`) | refused with `423`; open CDP connections are closed, so Playwright and other CDP clients have to reconnect after you hand back |
 | Screenshots, `wait`, the window list, `read_file`, `clipboard_get` | keep working |
 
-With `TAKE_OVER_STRICT=false` the Browser API keeps working and running commands keep running; the bar and the dock say so in their tooltips while you are in control. A program that a command started with `setsid` or `nohup` leaves the command's process group and is not killed.
+A program that a command started with `setsid` or `nohup` leaves the command's process group and is not killed, so long jobs that should outlive a take over can be started that way.
 
 ### Top bar
 
