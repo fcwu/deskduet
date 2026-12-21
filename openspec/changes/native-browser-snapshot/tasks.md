@@ -11,7 +11,7 @@
 
 ## 3. Docs
 
-- [x] 3.1 README and README.zh-TW
+- [x] 3.1 README and README.zh-TW, with `browser:observe`, `browser:act` and their tools in the scope tables; the same on `tokens.html`
 
 ## 4. Check
 
