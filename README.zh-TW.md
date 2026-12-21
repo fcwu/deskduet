@@ -330,6 +330,16 @@ claude mcp add --transport http desktop http://localhost:6080/api/mcp \
 
 token 需要 `WEB_PASSWORD`；沒有密碼時 agent API 本來就對所有人開放。token 以雜湊形式存在 `VNCD_STATE_DIR` 下的 `tokens.json`，本身只在建立時顯示一次。
 
+token 要能限制 agent，前提是桌面使用者讀不到網頁密碼。有 `desktop:act` 的 token 能在 terminal 打字，能做的事就跟 `exec` 一樣。所以桌面要用另一個使用者跑，並設定它自己的 sudo 密碼：
+
+```bash
+docker run -p 6080:80 -e WEB_PASSWORD=secret -e USER=doro -e PASSWORD=sudo-secret -e AGENT_API=true ghcr.io/fcwu/deskduet
+```
+
+- `USER` 維持 `root` 時，root terminal 讀得到網頁密碼。只有不能打字、不能跑指令、不能寫檔、也不能用 raw CDP 的 token 還受限制。
+- `PASSWORD` 維持 `ubuntu` 時，agent 猜得到 sudo 密碼，就能變成 root。
+- 這兩種情況下，建立 token 時 vncd 會記一筆警告，Agent tokens 頁面也會顯示。
+
 ### 給人用或給 agent 用的桌面
 
 DeskDuet 有兩種用法，`MODE` 為各自挑好預設值。你自己給的設定一律優先；`MODE` 不會開關 agent API，那仍由 `AGENT_API` 決定。

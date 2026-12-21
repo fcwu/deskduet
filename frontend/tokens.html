@@ -25,6 +25,7 @@
   #made { display: none; margin: 16px 0; padding: 12px; border: 1px solid var(--accent); border-radius: 8px; }
   #made code { display: block; word-break: break-all; margin: 8px 0; font-size: 13px; }
   #error { color: var(--danger); min-height: 1.5em; }
+  .warning { border: 1px solid var(--danger); color: var(--danger); padding: 8px 12px; border-radius: 6px; margin: 12px 0; }
 </style>
 </head>
 <body>
@@ -41,6 +42,8 @@
   <code id="secret"></code>
   <button id="copy">Copy</button>
 </div>
+
+<div id="limit" class="warning" hidden></div>
 
 <form id="form">
   <fieldset>
@@ -86,7 +89,10 @@ async function load() {
     document.getElementById('form').hidden = true;
     return;
   }
-  const { tokens, scopes } = (await res.json()).data;
+  const { tokens, scopes, limit_warning } = (await res.json()).data;
+  const limit = document.getElementById('limit');
+  limit.hidden = !limit_warning;
+  limit.textContent = limit_warning ? `Tokens do not hold agents back here: ${limit_warning}.` : '';
   const box = document.getElementById('scopes');
   if (!box.children.length) {
     box.innerHTML = scopes.map(s =>

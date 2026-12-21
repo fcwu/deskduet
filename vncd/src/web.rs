@@ -1178,8 +1178,14 @@ async fn api_tokens(State(ctx): State<Ctx>, GrantOf(grant): GrantOf) -> Response
         return r;
     }
     let scopes: Vec<String> = crate::tokens::Scope::ALL.iter().map(|s| s.name()).collect();
-    Json(json!({"code": 200, "data": {"tokens": ctx.state.tokens.list(), "scopes": scopes}}))
-        .into_response()
+    let limit = ctx.state.cfg.token_limit();
+    Json(json!({"code": 200, "data": {
+        "tokens": ctx.state.tokens.list(),
+        "scopes": scopes,
+        "limit": limit,
+        "limit_warning": limit.map(|l| l.warning()),
+    }}))
+    .into_response()
 }
 
 #[derive(Deserialize)]
@@ -1215,6 +1221,9 @@ async fn api_tokens_post(
     {
         Ok((tok, secret)) => {
             info!("agent token {} ({:?}) made", tok.id, tok.label);
+            if let Some(l) = ctx.state.cfg.token_limit() {
+                warn!("{}", l.warning());
+            }
             Json(json!({"code": 200, "data": {"token": secret, "info": tok}})).into_response()
         }
         Err(e) => api_error(StatusCode::BAD_REQUEST, &anyhow::anyhow!(e)),
@@ -3186,6 +3195,27 @@ mod tests {
         .await;
         assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&b));
         as_json(&b)["data"]["token"].as_str().unwrap().to_string()
+    }
+
+    #[tokio::test]
+    async fn the_token_page_says_when_tokens_cannot_hold_an_agent_back() {
+        let (svc, _agent, _d) = agent_setup(&[
+            ("AGENT_API", "true"),
+            ("MODE", "agent"),
+            ("WEB_PASSWORD", "pw"),
+        ]);
+        let (status, _, b) = send(
+            &svc,
+            "GET",
+            "/api/tokens",
+            &[("authorization", "Bearer pw")],
+            "",
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        let d = &as_json(&b)["data"];
+        assert_eq!(d["limit"], "root_desktop");
+        assert!(d["limit_warning"].as_str().unwrap().contains("USER"));
     }
 
     #[tokio::test]
