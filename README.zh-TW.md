@@ -304,16 +304,20 @@ agent 用 agent token 時，核准才擋得住 agent 自己核准自己。用網
 
 網頁密碼什麼都能開：網頁、每個 MCP 工具、`exec`、檔案，以及帶著 cookie 的 Chromium。改發 token 給 agent。打開 dock 的設定，選 Agent tokens，每個 agent 做一把，只給它需要的 scope：
 
-| Scope | 開放 |
-|---|---|
-| `desktop:observe` | 截圖、視窗清單、`wait`、action journal |
-| `desktop:act` | 點擊、移動、拖曳、捲動、按鍵、打字、`resolve_action` |
-| `browser:observe` | `browser_snapshot` |
-| `browser:act` | `browser_click_ref`、`browser_fill_ref` |
-| `browser:cdp` | Browser API：整個 Chromium，包括 cookie 與儲存的密碼 |
-| `exec` | 以桌面使用者身分執行指令 |
-| `file:read`、`file:write` | home 裡的檔案 |
-| `clipboard:read`、`clipboard:write` | 剪貼簿 |
+| Scope | 開放 | MCP 工具 | 能取得你的權限 |
+|---|---|---|---|
+| `desktop:observe` | 截圖、視窗清單、等待畫面變化、action journal | `screenshot`、`list_windows`、`wait`、`actions` |  |
+| `desktop:act` | 桌面上的滑鼠與鍵盤，包括在 terminal 打字 | `click`、`move`、`drag`、`scroll`、`key`、`type`、`resolve_action` | 是 |
+| `browser:observe` | 以 accessibility snapshot 讀網頁 | `browser_snapshot`、`browser_wait` |  |
+| `browser:act` | 透過 snapshot ref 操作網頁 | `browser_click_ref`、`browser_fill_ref`、`browser_run` |  |
+| `browser:cdp` | `/api/browser` 的 Browser API：整個 Chromium，包括 cookie 與儲存的密碼 | — | 是 |
+| `exec` | 以桌面使用者身分執行指令 | `exec` | 是 |
+| `file:read` | 讀 home 裡的檔案 | `read_file` |  |
+| `file:write` | 寫 home 裡的檔案，包括 `.bashrc` 這類啟動腳本 | `write_file` | 是 |
+| `clipboard:read` | 讀剪貼簿 | `clipboard_get` |  |
+| `clipboard:write` | 設定剪貼簿 | `clipboard_set` |  |
+
+「能取得你的權限」：桌面以 root 執行，或 `PASSWORD` 是預設值時，這些 scope 能讀到網頁密碼，等於把你的權限交給 agent。見下方說明。
 
 ```shell
 claude mcp add --transport http desktop http://localhost:6080/api/mcp \
