@@ -359,6 +359,10 @@ async fn approval_gate(
     approval: Option<String>,
     agent: Option<&str>,
 ) -> Option<Value> {
+    // A call that cannot run now neither asks nor spends an approval.
+    if state.taken_over() {
+        return None;
+    }
     if let Some(id) = approval {
         let used = state
             .approvals

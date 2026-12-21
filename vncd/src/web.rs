@@ -3395,6 +3395,27 @@ mod tests {
             "{r}"
         );
         assert!(agent.steps.lock().unwrap().is_empty());
+        // Taken over: the call is refused and the approval kept.
+        let r = mcp_call(&svc, "click", click.clone()).await;
+        let id5 = r["structuredContent"]["approval_id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        decide(&svc, &id5, true).await;
+        assert_eq!(put_control(&svc, "person").await.0, StatusCode::OK);
+        let mut again = click.clone();
+        again["approval_id"] = json!(id5);
+        let r = mcp_call(&svc, "click", again).await;
+        assert!(
+            r["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .contains("Taken over"),
+            "{r}"
+        );
+        put_control(&svc, "agent").await;
+        let (_, _, b) = send(&svc, "GET", &format!("/api/approvals/{id5}"), &[], "").await;
+        assert_eq!(as_json(&b)["data"]["status"], "approved");
         // Asked again on the new screen, it runs.
         let r = mcp_call(&svc, "click", click.clone()).await;
         let id4 = r["structuredContent"]["approval_id"]

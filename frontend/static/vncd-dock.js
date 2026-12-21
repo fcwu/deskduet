@@ -862,7 +862,7 @@ async function setControl(by) {
 function personActed(e) {
   if (!agent.controlled || !e.isTrusted || agent.takenOver || agent.switching) return;
   if (!connected() || UI.rfb.viewOnly) return;
-  if (wrap.contains(e.target) || notice.contains(e.target) || actView.contains(e.target)) return;
+  if ([wrap, notice, actView, approvalBox].some((el) => el.contains(e.target))) return;
   setControl('person');
 }
 ['pointerdown', 'wheel', 'keydown'].forEach((t) =>
