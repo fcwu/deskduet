@@ -157,6 +157,8 @@ pub struct AppState {
     activity: Activity,
     /// Who controls the desktop; only in `MODE=agent`.
     control: Option<Control>,
+    /// The screens agents were shown.
+    pub observations: crate::observe::Observations,
 }
 
 #[derive(Debug, serde::Serialize, PartialEq)]
@@ -175,6 +177,8 @@ pub struct StateConfig {
     pub top_bar: Option<String>,
     /// The recording mode, which `/api/record` can change.
     pub record_mode: crate::record::Mode,
+    /// `OBSERVATION_CHECK`.
+    pub observation_check: crate::observe::Check,
 }
 
 #[derive(Debug, serde::Serialize, PartialEq)]
@@ -241,6 +245,7 @@ impl AppState {
                 vnc_input: Mutex::new(None),
                 activity: Activity::default(),
                 control,
+                observations: Default::default(),
             }
         })
     }
@@ -333,6 +338,7 @@ impl AppState {
                 mode: self.cfg.mode,
                 top_bar: self.cfg.top_bar.clone(),
                 record_mode: self.recorder.mode(),
+                observation_check: self.cfg.observation_check,
             },
             control: self.control(),
             recording: self.recorder.recording(),
@@ -398,12 +404,53 @@ impl AppState {
         self.control.as_ref().map(Control::watch)
     }
 
+    /// Keep a screenshot an agent is shown as an observation, with the
+    /// windows now; returns its id. Blocks.
+    pub fn observed(&self, thumb: &crate::settle::Thumb) -> String {
+        let windows = self.agent.windows().ok();
+        self.observations.record(thumb.clone(), windows.as_ref())
+    }
+
+    /// Refuse input aimed at a screen that changed since the agent saw it:
+    /// the observation `id` names, or the latest.
+    pub async fn check_input(
+        &self,
+        id: Option<&str>,
+        actions: &[crate::agent::Action],
+    ) -> Result<(), crate::observe::Stale> {
+        let Some(obs) = self
+            .observations
+            .bound(self.cfg.observation_check, id, actions)?
+        else {
+            return Ok(());
+        };
+        let oid = Some(obs.id.clone());
+        let agent = self.agent.clone();
+        let actions = actions.to_vec();
+        let checked = tokio::task::spawn_blocking(move || {
+            crate::observe::preflight(agent.as_ref(), &obs, &actions)
+        })
+        .await;
+        match checked {
+            Ok(Ok(r)) => r,
+            Ok(Err(e)) => Err(crate::observe::Stale {
+                observation_id: oid,
+                reason: format!("cannot read the screen: {e:#}"),
+            }),
+            Err(e) => Err(crate::observe::Stale {
+                observation_id: None,
+                reason: format!("cannot read the screen: {e}"),
+            }),
+        }
+    }
+
     pub fn set_control(&self, by: By) -> bool {
         let Some(c) = &self.control else {
             return false;
         };
         if c.set(by) {
             info!("the desktop is now controlled by the {}", by.as_str());
+            self.observations.invalidate();
             self.notify();
         }
         true

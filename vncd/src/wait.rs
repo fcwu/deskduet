@@ -171,18 +171,24 @@ pub struct Answer {
     pub screen_width: u32,
     pub screen_height: u32,
     pub shot: Option<Screenshot>,
+    /// The observation the screenshot was kept as.
+    pub observation_id: Option<String>,
 }
 
 impl Answer {
     /// The answer without the picture.
     pub fn summary(&self) -> Value {
-        json!({
+        let mut v = json!({
             "timed_out": self.timed_out,
             "changed": self.changed,
             "elapsed_ms": self.elapsed_ms,
             "screen_width": self.screen_width,
             "screen_height": self.screen_height,
-        })
+        });
+        if let Some(id) = &self.observation_id {
+            v["observation_id"] = json!(id);
+        }
+        v
     }
 
     /// The answer of `POST /api/wait`, with the picture as base64 PNG.
@@ -271,6 +277,7 @@ pub fn run(agent: &dyn Agent, seen: &Seen, req: &Request) -> Result<Answer> {
         screen_width: p.width,
         screen_height: p.height,
         shot,
+        observation_id: None,
     })
 }
 

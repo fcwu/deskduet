@@ -670,11 +670,19 @@ async fn blocking<T: Send + 'static>(
 
 async fn api_screenshot(State(ctx): State<Ctx>, Query(bounds): Query<Bounds>) -> Response {
     let agent = ctx.state.agent.clone();
-    match blocking(move || agent.screenshot(bounds)).await {
-        Ok(s) => {
+    let seen = ctx.state.clone();
+    match blocking(move || {
+        let s = agent.screenshot(bounds)?;
+        let id = seen.observed(&s.thumb);
+        Ok((s, id))
+    })
+    .await
+    {
+        Ok((s, id)) => {
             wait::SEEN.remember(&s.thumb);
             (
                 [
+                    (header::HeaderName::from_static("x-observation-id"), id),
                     (header::CONTENT_TYPE, "image/png".to_string()),
                     (header::CACHE_CONTROL, "no-store".to_string()),
                     (
@@ -704,7 +712,14 @@ async fn api_wait(State(ctx): State<Ctx>, body: axum::body::Bytes) -> Response {
         Err(e) => return api_error(StatusCode::BAD_REQUEST, &e),
     };
     let agent = ctx.state.agent.clone();
-    match blocking(move || wait::run(agent.as_ref(), &wait::SEEN, &req)).await {
+    let seen = ctx.state.clone();
+    match blocking(move || {
+        let mut a = wait::run(agent.as_ref(), &wait::SEEN, &req)?;
+        a.observation_id = a.shot.as_ref().map(|s| seen.observed(&s.thumb));
+        Ok(a)
+    })
+    .await
+    {
         Ok(a) => Json(json!({ "code": 200, "data": a.json() })).into_response(),
         Err(e) if e.is::<wait::BadRequest>() => api_error(StatusCode::BAD_REQUEST, &e),
         Err(e) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &e),
@@ -776,6 +791,24 @@ async fn api_input(State(ctx): State<Ctx>, body: axum::body::Bytes) -> Response 
         Ok(s) => s,
         Err(e) => return api_error(StatusCode::BAD_REQUEST, &e),
     };
+    if let Err(s) = ctx
+        .state
+        .check_input(req.observation_id.as_deref(), &req.actions)
+        .await
+    {
+        let status = StatusCode::CONFLICT;
+        return (
+            status,
+            Json(json!({
+                "code": status.as_u16(),
+                "errorMessage": s.message(),
+                "error": "stale_observation",
+                "observationId": s.observation_id,
+                "reason": s.reason,
+            })),
+        )
+            .into_response();
+    }
     let recorder = &ctx.state.recorder;
     let inputs = record::agent_inputs(
         &req.actions,
@@ -2448,6 +2481,8 @@ mod tests {
     #[derive(Default)]
     struct FakeAgent {
         steps: Mutex<Vec<agent::Step>>,
+        /// A white box shows at (400, 300), 200x100, like a dialog.
+        dialog: std::sync::atomic::AtomicBool,
     }
 
     impl agent::Agent for FakeAgent {
@@ -2455,10 +2490,16 @@ mod tests {
             Ok((1920, 1080))
         }
         fn picture(&self) -> anyhow::Result<agent::Picture> {
+            let mut rgb = vec![200; 1920 * 1080 * 3];
+            if self.dialog.load(std::sync::atomic::Ordering::SeqCst) {
+                for y in 300..400 {
+                    rgb[(y * 1920 + 400) * 3..(y * 1920 + 600) * 3].fill(255);
+                }
+            }
             Ok(agent::Picture {
                 width: 1920,
                 height: 1080,
-                rgb: vec![200; 1920 * 1080 * 3],
+                rgb,
             })
         }
         fn watch(&self) -> anyhow::Result<Box<dyn agent::Watch>> {
@@ -2488,6 +2529,106 @@ mod tests {
                 }],
             })
         }
+    }
+
+    #[tokio::test]
+    async fn input_aimed_at_an_old_screen_is_refused() {
+        use std::sync::atomic::Ordering;
+        let (svc, agent, _d) = agent_setup(&[("AGENT_API", "true"), ("MODE", "agent")]);
+        assert_eq!(
+            state_data(&svc).await["config"]["observationCheck"],
+            "implicit"
+        );
+        let at = |x: u32, y: u32| format!(r#"{{"actions":[{{"type":"click","x":{x},"y":{y}}}]}}"#);
+        // Before any screenshot input runs unchecked.
+        assert_eq!(
+            send(&svc, "POST", "/api/input", &[JSON], &at(500, 350))
+                .await
+                .0,
+            StatusCode::OK
+        );
+        let r = mcp_call(&svc, "screenshot", json!({"max_width": 64})).await;
+        let seen = r["structuredContent"]["observation_id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        agent.dialog.store(true, Ordering::SeqCst);
+        let ran = agent.steps.lock().unwrap().len();
+        let (status, _, body) = send(&svc, "POST", "/api/input", &[JSON], &at(500, 350)).await;
+        assert_eq!(status, StatusCode::CONFLICT);
+        let v = as_json(&body);
+        assert_eq!(v["observationId"], seen.as_str());
+        assert!(
+            v["reason"].as_str().unwrap().contains("near (500, 350)"),
+            "{v}"
+        );
+        let r = mcp_call(&svc, "click", json!({"x": 450, "y": 320})).await;
+        assert_eq!(r["isError"], true);
+        assert!(
+            r["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .starts_with("Stale observation")
+        );
+        assert_eq!(
+            agent.steps.lock().unwrap().len(),
+            ran,
+            "nothing was clicked"
+        );
+        // Far from the change, or after a new screenshot, input runs.
+        assert_eq!(
+            send(&svc, "POST", "/api/input", &[JSON], &at(50, 50))
+                .await
+                .0,
+            StatusCode::OK
+        );
+        mcp_call(&svc, "screenshot", json!({})).await;
+        let r = mcp_call(&svc, "click", json!({"x": 450, "y": 320})).await;
+        assert_eq!(r["content"][0]["text"], "done");
+        // Naming an old observation checks against that one.
+        let r = mcp_call(
+            &svc,
+            "click",
+            json!({"x": 450, "y": 320, "observation_id": seen}),
+        )
+        .await;
+        assert_eq!(r["structuredContent"]["error"], "stale_observation");
+    }
+
+    #[tokio::test]
+    async fn strict_and_off_observation_checks() {
+        use std::sync::atomic::Ordering;
+        let click = r#"{"actions":[{"type":"click","x":500,"y":350}]}"#;
+        let (svc, _a, _d) = agent_setup(&[
+            ("AGENT_API", "true"),
+            ("MODE", "agent"),
+            ("OBSERVATION_CHECK", "strict"),
+        ]);
+        let (status, _, body) = send(&svc, "POST", "/api/input", &[JSON], click).await;
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert!(
+            as_json(&body)["reason"]
+                .as_str()
+                .unwrap()
+                .contains("no screenshot")
+        );
+        let wait = r#"{"actions":[{"type":"wait","ms":1}]}"#;
+        assert_eq!(
+            send(&svc, "POST", "/api/input", &[JSON], wait).await.0,
+            StatusCode::OK
+        );
+
+        let (svc, agent, _d) = agent_setup(&[
+            ("AGENT_API", "true"),
+            ("MODE", "agent"),
+            ("OBSERVATION_CHECK", "off"),
+        ]);
+        mcp_call(&svc, "screenshot", json!({})).await;
+        agent.dialog.store(true, Ordering::SeqCst);
+        assert_eq!(
+            send(&svc, "POST", "/api/input", &[JSON], click).await.0,
+            StatusCode::OK
+        );
     }
 
     fn agent_setup(
@@ -3088,7 +3229,11 @@ mod tests {
         let v = as_json(&body);
         let content = &v["result"]["content"];
         assert_eq!(content[0]["type"], "image");
-        assert_eq!(content[1]["text"], "screen 1920x1080, image 1024x576");
+        assert_eq!(
+            content[1]["text"],
+            "screen 1920x1080, image 1024x576, observation obs_1"
+        );
+        assert_eq!(v["result"]["structuredContent"]["observation_id"], "obs_1");
 
         let (_, _, body) = call(json!({"jsonrpc": "2.0", "id": 4, "method": "tools/call",
             "params": {"name": "click", "arguments": {"x": 3, "y": 4, "count": 2}}}))
@@ -3251,6 +3396,15 @@ mod tests {
         // Hand back.
         assert_eq!(put_control(&svc, "agent").await.0, StatusCode::OK);
         assert_eq!(state_data(&svc).await["control"], "agent");
+        // What the agent saw before the hand back is stale.
+        let (status, _, body) = send(&svc, "POST", "/api/input", &[JSON], click).await;
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert_eq!(as_json(&body)["error"], "stale_observation");
+        let r = mcp_call(&svc, "key", json!({"keys": "ctrl+l"})).await;
+        assert_eq!(r["isError"], true);
+        assert_eq!(r["structuredContent"]["error"], "stale_observation");
+        let (_, h, _) = send(&svc, "GET", "/api/screenshot", &[], "").await;
+        assert!(h.get("x-observation-id").is_some());
         assert_eq!(
             send(&svc, "POST", "/api/input", &[JSON], click).await.0,
             StatusCode::OK

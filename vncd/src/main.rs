@@ -14,6 +14,7 @@ mod gnome;
 mod homefs;
 mod logind;
 mod mcp;
+mod observe;
 mod procs;
 mod programs;
 mod record;

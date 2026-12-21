@@ -129,6 +129,9 @@ pub struct Config {
     /// `MODE`: `person`, the default, or `agent`; it picks the defaults of
     /// `RECORD` and `TOP_BAR` and whether the person can take over.
     pub mode: crate::control::Mode,
+    /// `OBSERVATION_CHECK`: whether input is checked against the screen
+    /// the agent saw; `implicit` with `MODE=agent`, else `off`.
+    pub observation_check: crate::observe::Check,
     /// The top bar's items for every page, `none` for no bar and no dock,
     /// `None` for the dock: `TOP_BAR`, or else `MODE`'s default.
     pub top_bar: Option<String>,
@@ -242,6 +245,11 @@ impl Config {
                 r
             },
             mode,
+            observation_check: match get("OBSERVATION_CHECK") {
+                Some(v) => crate::observe::Check::parse(&v)?,
+                None if mode == crate::control::Mode::Agent => crate::observe::Check::Implicit,
+                None => crate::observe::Check::Off,
+            },
             user,
             home,
         })
@@ -419,6 +427,19 @@ mod tests {
                 .unwrap()
                 .agent_api
         );
+
+        assert_eq!(c.observation_check, crate::observe::Check::Implicit);
+        assert_eq!(
+            cfg(&[]).unwrap().observation_check,
+            crate::observe::Check::Off
+        );
+        assert_eq!(
+            cfg(&[("OBSERVATION_CHECK", "strict")])
+                .unwrap()
+                .observation_check,
+            crate::observe::Check::Strict
+        );
+        assert!(cfg(&[("OBSERVATION_CHECK", "maybe")]).is_err());
 
         // Explicit settings win in either mode.
         let c = cfg(&[("MODE", "agent"), ("RECORD", "off"), ("TOP_BAR", "none")]).unwrap();

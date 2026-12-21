@@ -104,6 +104,7 @@ docker run -d -p 6080:80 \
 | `RELATIVE_URL_ROOT` | | 同時在 `/<prefix>/` 下提供服務；見 [子路徑](#子路徑) |
 | `MODE` | `person` | 設 `agent` 給 AI agent 操作、你在旁邊看的桌面：可接手與交還、顯示頂端列、記錄 agent 的輸入；見[給人用或給 agent 用的桌面](#給人用或給-agent-用的桌面) |
 | `AGENT_API` | `true` | 設 `false` 關閉給 AI agent 用的截圖、輸入、MCP 和瀏覽器 endpoint；見 [Agent API 與 MCP](#agent-api-與-mcp) |
+| `OBSERVATION_CHECK` | `MODE=agent` 時為 `implicit`，否則 `off` | 拒絕瞄準舊畫面的輸入：`implicit`、`strict`（第一張截圖前的輸入也拒絕）或 `off`；見[瞄準舊畫面的輸入](#瞄準舊畫面的輸入) |
 | `TOP_BAR` | `MODE=agent` 時為 `control,recording,activity` | 每個頁面都用頂端列取代 dock，例如 `activity,logout`、`all` 或 `none`；見[頂端列](#頂端列) |
 | `RECORD` | `off`；`MODE=agent` 時為 `agent` | 記錄輸入前後的畫面：`agent` 只記 agent 的輸入，`all` 連人的輸入也記，`off` 不記；見 [活動紀錄](#活動紀錄) |
 | `RECORD_TEXT` | `false` | 設 `true` 在活動紀錄裡存打的文字；否則只存打了幾個字 |
@@ -266,6 +267,16 @@ MCP 也有執行指令、讀寫檔案和剪貼簿的工具，agent 不必在終�
 `exec` 能做的事跟桌面自己的終端機一樣。`AGENT_API=false` 會連同其他 agent API 一起關掉這些工具。
 
 `MODE=agent` 下使用者接手期間，`exec`、`write_file`、`clipboard_set` 會跟輸入工具一樣收到「Taken over by the user」錯誤；`read_file` 和 `clipboard_get` 照常可用。這三個工具執行時，頂端列和 dock 會把它們當成 agent 最後一個動作，顯示「Ran a command」、「Wrote notes.txt」或「Set the clipboard」，不會顯示指令、檔案內容或文字。
+
+### 瞄準舊畫面的輸入
+
+agent 點的是它幾秒前在截圖裡看到的位置。這段時間如果那裡跳出 dialog，或換了別的視窗在前面，點擊就會落在錯的東西上。`OBSERVATION_CHECK=implicit`（`MODE=agent` 的預設）時，vncd 會拒絕這種輸入：
+
+- agent 拿到的每張截圖都會記成一個 observation，id 像 `obs_12`：MCP `screenshot` 的結果、`/api/screenshot` 的 `X-Observation-Id` header，以及 `wait` 帶 `screenshot: true` 時圖片旁邊都有。
+- 輸入會跟最新一張截圖比對，或跟 `observation_id` 指定的那張比對。vncd 比對輸入瞄準的每個點附近的畫面，以及作用中視窗和它的位置、大小。接手或交還後，之前的截圖全部失效。
+- 被拒絕的輸入什麼都不做。MCP 工具回傳以「Stale observation」開頭的錯誤，`structuredContent.error` 是 `stale_observation`；`/api/input` 回 `409`。agent 重新截圖再試一次。
+
+按鍵和打字只檢查作用中視窗。agent 打開選單後沒截圖就點選項，第二次點擊會被拒絕。`strict` 連第一張截圖前的輸入也拒絕；`off` 不檢查。截圖是所有 client 共用的：同一個桌面上有兩個 agent 時，應該帶 `observation_id`。
 
 ### 給人用或給 agent 用的桌面
 

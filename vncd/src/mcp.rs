@@ -68,6 +68,26 @@ pub fn tools() -> Value {
     tools
 }
 
+/// Add the optional `observation_id` to an input tool's properties.
+fn with_observation(mut props: Value) -> Value {
+    props["observation_id"] = json!({
+        "type": "string",
+        "description": "The screenshot this input is aimed at; the latest when left out",
+    });
+    props
+}
+
+/// A stale observation as a tool error.
+fn stale_error(s: &crate::observe::Stale) -> Value {
+    let mut r = tool_error(s.message());
+    r["structuredContent"] = json!({
+        "error": "stale_observation",
+        "observation_id": s.observation_id,
+        "reason": s.reason,
+    });
+    r
+}
+
 fn tool_list() -> Value {
     let mut click = point_props();
     click["button"] = button_prop();
@@ -79,7 +99,7 @@ fn tool_list() -> Value {
     json!([
         {
             "name": "screenshot",
-            "description": "Capture the desktop as PNG. Coordinates of the other tools are in screen pixels; the result says the screen size, which can differ from a scaled image.",
+            "description": "Capture the desktop as PNG. Coordinates of the other tools are in screen pixels; the result says the screen size, which can differ from a scaled image, and an observation id. Input is checked against the latest screenshot, or the one its observation_id names: if the screen changed where it aims or another window became active, it is refused as a stale observation and you take a new screenshot.",
             "inputSchema": {"type": "object", "properties": {
                 "max_width": {"type": "integer", "minimum": 1},
                 "max_height": {"type": "integer", "minimum": 1},
@@ -89,34 +109,34 @@ fn tool_list() -> Value {
         {
             "name": "click",
             "description": "Click a mouse button, at x/y if given, else at the current pointer position. count 2 is a double click.",
-            "inputSchema": {"type": "object", "properties": click},
+            "inputSchema": {"type": "object", "properties": with_observation(click)},
         },
         {
             "name": "move",
             "description": "Move the pointer to x/y.",
-            "inputSchema": {"type": "object", "properties": point_props(), "required": ["x", "y"]},
+            "inputSchema": {"type": "object", "properties": with_observation(point_props()), "required": ["x", "y"]},
         },
         {
             "name": "drag",
             "description": "Press a button at from, move to to, release.",
-            "inputSchema": {"type": "object", "properties": {
+            "inputSchema": {"type": "object", "properties": with_observation(json!({
                 "from": pair(), "to": pair(), "button": button_prop(),
-            }, "required": ["from", "to"]},
+            })), "required": ["from", "to"]},
         },
         {
             "name": "scroll",
             "description": "Turn the mouse wheel, at x/y if given.",
-            "inputSchema": {"type": "object", "properties": scroll},
+            "inputSchema": {"type": "object", "properties": with_observation(scroll)},
         },
         {
             "name": "key",
             "description": "Press a key or chord in xdotool syntax, e.g. Return, ctrl+l, ctrl+shift+t, super, Page_Down, F5.",
-            "inputSchema": {"type": "object", "properties": {"keys": {"type": "string"}}, "required": ["keys"]},
+            "inputSchema": {"type": "object", "properties": with_observation(json!({"keys": {"type": "string"}})), "required": ["keys"]},
         },
         {
             "name": "type",
             "description": "Type UTF-8 text into the focused window, including text that is not on the keyboard such as Chinese.",
-            "inputSchema": {"type": "object", "properties": {"text": {"type": "string"}}, "required": ["text"]},
+            "inputSchema": {"type": "object", "properties": with_observation(json!({"text": {"type": "string"}})), "required": ["text"]},
         },
         {
             "name": "list_windows",
@@ -493,23 +513,38 @@ async fn call(state: Arc<AppState>, name: &str, args: Value) -> Option<Value> {
                 Ok(b) => b,
                 Err(e) => return Some(tool_error(format!("invalid arguments: {e}"))),
             };
-            Some(match blocking(move || agent.screenshot(bounds)).await {
-                Ok(s) => {
-                    wait::SEEN.remember(&s.thumb);
-                    json!({"content": [
-                        {
-                            "type": "image",
-                            "mimeType": "image/png",
-                            "data": base64::engine::general_purpose::STANDARD.encode(&s.png),
-                        },
-                        {
-                            "type": "text",
-                            "text": format!("screen {}x{}, image {}x{}", s.screen_width, s.screen_height, s.width, s.height),
-                        },
-                    ]})
-                }
-                Err(e) => tool_error(format!("{e:#}")),
-            })
+            let seen = state.clone();
+            Some(
+                match blocking(move || {
+                    let s = agent.screenshot(bounds)?;
+                    let id = seen.observed(&s.thumb);
+                    Ok((s, id))
+                })
+                .await
+                {
+                    Ok((s, id)) => {
+                        wait::SEEN.remember(&s.thumb);
+                        json!({"content": [
+                            {
+                                "type": "image",
+                                "mimeType": "image/png",
+                                "data": base64::engine::general_purpose::STANDARD.encode(&s.png),
+                            },
+                            {
+                                "type": "text",
+                                "text": format!("screen {}x{}, image {}x{}, observation {id}", s.screen_width, s.screen_height, s.width, s.height),
+                            },
+                        ], "structuredContent": {
+                            "screen_width": s.screen_width,
+                            "screen_height": s.screen_height,
+                            "width": s.width,
+                            "height": s.height,
+                            "observation_id": id,
+                        }})
+                    }
+                    Err(e) => tool_error(format!("{e:#}")),
+                },
+            )
         }
         "wait" => {
             let req = match wait::Request::parse(args) {
@@ -517,7 +552,16 @@ async fn call(state: Arc<AppState>, name: &str, args: Value) -> Option<Value> {
                 Err(e) => return Some(tool_error(format!("invalid arguments: {e}"))),
             };
             Some(
-                match blocking(move || wait::run(agent.as_ref(), &wait::SEEN, &req)).await {
+                match blocking({
+                    let seen = state.clone();
+                    move || {
+                        let mut a = wait::run(agent.as_ref(), &wait::SEEN, &req)?;
+                        a.observation_id = a.shot.as_ref().map(|s| seen.observed(&s.thumb));
+                        Ok(a)
+                    }
+                })
+                .await
+                {
                     Ok(a) => {
                         let summary = a.summary();
                         let mut content =
@@ -548,6 +592,11 @@ async fn call(state: Arc<AppState>, name: &str, args: Value) -> Option<Value> {
                 Value::Null => Default::default(),
                 _ => return Some(tool_error("arguments must be an object".into())),
             };
+            let observation = match obj.remove("observation_id") {
+                None | Some(Value::Null) => None,
+                Some(Value::String(s)) => Some(s),
+                Some(_) => return Some(tool_error("observation_id must be a string".into())),
+            };
             obj.insert("type".into(), json!(name));
             let action: Action = match serde_json::from_value(Value::Object(obj)) {
                 Ok(a) => a,
@@ -566,6 +615,12 @@ async fn call(state: Arc<AppState>, name: &str, args: Value) -> Option<Value> {
                 Ok(s) => s,
                 Err(e) => return Some(tool_error(format!("{e:#}"))),
             };
+            if let Err(s) = state
+                .check_input(observation.as_deref(), std::slice::from_ref(&action))
+                .await
+            {
+                return Some(stale_error(&s));
+            }
             let done = action.clone();
             let inputs = record::agent_inputs(
                 &[action],

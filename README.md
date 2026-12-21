@@ -110,6 +110,7 @@ docker run -d -p 6080:80 \
 | `RELATIVE_URL_ROOT` | | Serve under `/<prefix>/` as well; see [Serving under a sub-path](#serving-under-a-sub-path) |
 | `MODE` | `person` | `agent` for a desktop an AI agent drives while you watch: take over and hand back, a top bar, agent input recorded; see [A desktop for a person or for an agent](#a-desktop-for-a-person-or-for-an-agent) |
 | `AGENT_API` | `true` | `false` turns off the screenshot, input, MCP and browser endpoints for AI agents; see [Agent API and MCP](#agent-api-and-mcp) |
+| `OBSERVATION_CHECK` | `implicit` with `MODE=agent`, else `off` | Refuse input aimed at a screen that changed since the agent's screenshot: `implicit`, `strict` (also refuse input before any screenshot) or `off`; see [Input aimed at an old screen](#input-aimed-at-an-old-screen) |
 | `TOP_BAR` | `control,recording,activity` with `MODE=agent` | Show the top bar instead of the dock on every page, e.g. `activity,logout`, `all` or `none`; see [Top bar](#top-bar) |
 | `RECORD` | `off`, or `agent` with `MODE=agent` | Record the screen around input: `agent` for agent input, `all` for the person's input too, `off` for nothing; see [Activity log](#activity-log) |
 | `RECORD_TEXT` | `false` | `true` stores typed text in the activity log; otherwise only how many characters were typed |
@@ -272,6 +273,16 @@ MCP also has tools for commands, files and the clipboard, so an agent does not h
 `exec` can do what the desktop's own terminal can do. `AGENT_API=false` turns these tools off with the rest of the agent API.
 
 With `MODE=agent`, while the person has taken over, `exec`, `write_file` and `clipboard_set` get the same "Taken over by the user" error as the input tools; `read_file` and `clipboard_get` keep working. When they run, the bar and the dock show them as the agent's last action, "Ran a command", "Wrote notes.txt" or "Set the clipboard", never the command, the content or the text.
+
+### Input aimed at an old screen
+
+An agent clicks where it saw something in its last screenshot, a few seconds ago. If a dialog opened there or another window became active in between, the click would land on the wrong thing. With `OBSERVATION_CHECK=implicit`, the default with `MODE=agent`, vncd refuses such input instead:
+
+- Every screenshot an agent gets is kept as an observation with an id such as `obs_12`: in the MCP `screenshot` result, in the `X-Observation-Id` header of `/api/screenshot`, and next to the picture of `wait` with `screenshot: true`.
+- Input is checked against the latest screenshot, or the one its `observation_id` names. vncd compares the screen around each point the input aims at, and the active window with its position and size. A take over or hand back makes every screenshot stale.
+- Refused input does nothing. MCP tools return an error starting with "Stale observation" and `structuredContent.error` `stale_observation`; `/api/input` answers `409`. The agent takes a new screenshot and tries again.
+
+Keys and typing only check the active window. An agent that opens a menu and clicks an item without a screenshot in between gets the second click refused. `strict` also refuses input before the first screenshot; `off` checks nothing. Screenshots are shared by all clients: two agents on one desktop should pass `observation_id`.
 
 ### A desktop for a person or for an agent
 
