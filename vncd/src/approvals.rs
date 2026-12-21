@@ -24,7 +24,7 @@ const KEEP: usize = 64;
 const MAX_PENDING: usize = 8;
 
 /// The tools `APPROVAL_REQUIRED` may name.
-pub const TOOLS: [&str; 9] = [
+pub const TOOLS: [&str; 11] = [
     "click",
     "move",
     "drag",
@@ -34,6 +34,8 @@ pub const TOOLS: [&str; 9] = [
     "exec",
     "write_file",
     "clipboard_set",
+    "browser_click_ref",
+    "browser_fill_ref",
 ];
 
 /// Parse `APPROVAL_REQUIRED`: tool names separated by commas.

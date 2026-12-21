@@ -235,6 +235,31 @@ fn tool_list() -> Value {
             "inputSchema": {"type": "object", "properties": {"text": {"type": "string"}}, "required": ["text"]},
         },
         {
+            "name": "browser_snapshot",
+            "description": "Read the Chromium tab as text: its accessibility tree with a ref such as e12 on each element, across iframes, shadow roots and portals. Cheaper and more exact than a screenshot for web pages. Password fields show no value. Refs act only while this is the latest snapshot of the tab and the element still has the same role and name.",
+            "inputSchema": {"type": "object", "properties": {
+                "page": {"type": "string", "description": "A tab id from an earlier snapshot; the most recently used tab when left out"},
+            }},
+            "annotations": {"readOnlyHint": true},
+        },
+        {
+            "name": "browser_click_ref",
+            "description": "Click an element of the latest browser snapshot by its ref, with real mouse events. Refused when the element changed, moved under something else, or a newer snapshot exists: take a new snapshot.",
+            "inputSchema": {"type": "object", "properties": {
+                "ref": {"type": "string"},
+                "snapshot_id": {"type": "string", "description": "The snapshot the ref comes from; the latest when left out"},
+            }, "required": ["ref"]},
+        },
+        {
+            "name": "browser_fill_ref",
+            "description": "Replace the text of a field from the latest browser snapshot by its ref, as typed input.",
+            "inputSchema": {"type": "object", "properties": {
+                "ref": {"type": "string"},
+                "text": {"type": "string"},
+                "snapshot_id": {"type": "string"},
+            }, "required": ["ref", "text"]},
+        },
+        {
             "name": "actions",
             "description": "List the journal of actions that changed the desktop, newest first: action_id, tool, state (dispatched, confirmed, failed, uncertain, reconciled), times and a summary. An uncertain action was cut off while it ran, by a vncd restart, a timeout or a take over: look at the screen and settle it with resolve_action before acting on what it did.",
             "inputSchema": {"type": "object", "properties": {
@@ -460,6 +485,62 @@ async fn wait_approval_tool(state: &Arc<AppState>, args: Value) -> Value {
         "content": [{"type": "text", "text": format!("approval {} is {}: {next}", a.id, status.as_str().unwrap_or(""))}],
         "structuredContent": {"approval_id": a.id, "status": status},
     })
+}
+
+async fn browser_tool(state: &Arc<AppState>, name: &str, args: Value) -> Value {
+    if let Err(e) = state.browser.ensure().await {
+        return tool_error(format!("Chromium is not running: {e}"));
+    }
+    let port = state.browser.port();
+    let s = |k: &str| args.get(k).and_then(Value::as_str);
+    let snaps = &state.snapshots;
+    let done = match name {
+        "browser_snapshot" => {
+            return match crate::snapshot::take(snaps, port, s("page")).await {
+                Ok(t) => {
+                    let tabs = crate::snapshot::pages(port).await.unwrap_or_default();
+                    let others: Vec<String> = tabs
+                        .iter()
+                        .filter(|p| p.id != t.page.id)
+                        .map(|p| format!("{} \"{}\"", p.id, p.title))
+                        .collect();
+                    let mut head = format!(
+                        "{} of tab {} \"{}\" {}",
+                        t.id, t.page.id, t.page.title, t.page.url
+                    );
+                    if !others.is_empty() {
+                        head.push_str(&format!("\nOther tabs: {}", others.join(", ")));
+                    }
+                    if t.truncated {
+                        head.push_str(&format!(
+                            "\nCut at {} characters; the rest of the page is left out.",
+                            crate::snapshot::MAX_CHARS
+                        ));
+                    }
+                    json!({
+                        "content": [{"type": "text", "text": format!("{head}\n{}", t.text)}],
+                        "structuredContent": {
+                            "snapshot_id": t.id, "page": t.page.id, "url": t.page.url,
+                            "title": t.page.title, "refs": t.refs, "truncated": t.truncated,
+                        },
+                    })
+                }
+                Err(e) => tool_error(format!("{e:#}")),
+            };
+        }
+        "browser_click_ref" => match s("ref") {
+            Some(r) => crate::snapshot::click(snaps, port, s("snapshot_id"), r).await,
+            None => return tool_error("ref is required".into()),
+        },
+        _ => match (s("ref"), s("text")) {
+            (Some(r), Some(t)) => crate::snapshot::fill(snaps, port, s("snapshot_id"), r, t).await,
+            _ => return tool_error("ref and text are required".into()),
+        },
+    };
+    match done {
+        Ok(t) => text(t),
+        Err(e) => tool_error(format!("{e:#}")),
+    }
 }
 
 fn encoding_prop() -> Value {
@@ -737,6 +818,8 @@ pub const SIDE_EFFECTS: &[&str] = &[
     "exec",
     "write_file",
     "clipboard_set",
+    "browser_click_ref",
+    "browser_fill_ref",
 ];
 
 /// Run a tool, through the journal when it changes the desktop. `None`
@@ -895,6 +978,8 @@ async fn call_tool(state: Arc<AppState>, name: &str, args: Value) -> Option<Valu
                 | "exec"
                 | "write_file"
                 | "clipboard_set"
+                | "browser_click_ref"
+                | "browser_fill_ref"
         )
     {
         return Some(taken_over_error());
@@ -936,6 +1021,9 @@ async fn call_tool(state: Arc<AppState>, name: &str, args: Value) -> Option<Valu
             })
         }
         "clipboard_get" => Some(text(state.clipboard.current().to_string())),
+        "browser_snapshot" | "browser_click_ref" | "browser_fill_ref" => {
+            Some(browser_tool(&state, name, args).await)
+        }
         "clipboard_set" => Some(clipboard_set_tool(&state.clipboard, args)),
         "screenshot" => {
             let bounds: Bounds = match serde_json::from_value(args) {

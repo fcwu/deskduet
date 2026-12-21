@@ -32,6 +32,12 @@ pub enum Scope {
     /// Pointer and keyboard input, resolving journal actions.
     #[serde(rename = "desktop:act")]
     DesktopAct,
+    /// Browser snapshots.
+    #[serde(rename = "browser:observe")]
+    BrowserObserve,
+    /// Clicks and fills on browser snapshot refs.
+    #[serde(rename = "browser:act")]
+    BrowserAct,
     /// The Browser API: all of Chromium over CDP, its cookies included.
     #[serde(rename = "browser:cdp")]
     BrowserCdp,
@@ -49,9 +55,11 @@ pub enum Scope {
 }
 
 impl Scope {
-    pub const ALL: [Scope; 8] = [
+    pub const ALL: [Scope; 10] = [
         Scope::DesktopObserve,
         Scope::DesktopAct,
+        Scope::BrowserObserve,
+        Scope::BrowserAct,
         Scope::BrowserCdp,
         Scope::Exec,
         Scope::FileRead,
@@ -74,6 +82,8 @@ impl Scope {
             "click" | "move" | "drag" | "scroll" | "key" | "type" | "resolve_action" => {
                 Scope::DesktopAct
             }
+            "browser_snapshot" => Scope::BrowserObserve,
+            "browser_click_ref" | "browser_fill_ref" => Scope::BrowserAct,
             "exec" => Scope::Exec,
             "read_file" => Scope::FileRead,
             "write_file" => Scope::FileWrite,

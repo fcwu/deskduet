@@ -105,7 +105,7 @@ docker run -d -p 6080:80 \
 | `MODE` | `person` | 設 `agent` 給 AI agent 操作、你在旁邊看的桌面：可接手與交還、顯示頂端列、記錄 agent 的輸入；見[給人用或給 agent 用的桌面](#給人用或給-agent-用的桌面) |
 | `AGENT_API` | `true` | 設 `false` 關閉給 AI agent 用的截圖、輸入、MCP 和瀏覽器 endpoint；見 [Agent API 與 MCP](#agent-api-與-mcp) |
 | `OBSERVATION_CHECK` | `MODE=agent` 時為 `implicit`，否則 `off` | 拒絕瞄準舊畫面的輸入：`implicit`、`strict`（第一張截圖前的輸入也拒絕）或 `off`；見[瞄準舊畫面的輸入](#瞄準舊畫面的輸入) |
-| `APPROVAL_REQUIRED` | agent 每次呼叫都要等人核准的工具：`click`、`move`、`drag`、`scroll`、`key`、`type`、`exec`、`write_file`、`clipboard_set`，以逗號分隔。預設不需要 |
+| `APPROVAL_REQUIRED` | agent 每次呼叫都要等人核准的工具：`click`、`move`、`drag`、`scroll`、`key`、`type`、`exec`、`write_file`、`clipboard_set`、`browser_click_ref`、`browser_fill_ref`，以逗號分隔。預設不需要 |
 | `VNCD_STATE_DIR` | `/var/lib/deskduet` | vncd 存放 action journal 的目錄；見[重試與中斷的動作](#重試與中斷的動作) |
 | `TAKE_OVER_STRICT` | `true` | `MODE=agent` 下，接手時一併拒絕 Browser API、關掉已開的連線，並結束執行中的 `exec` 指令；設 `false` 則不管這些；見[接手會停住什麼](#接手會停住什麼) |
 | `TOP_BAR` | `MODE=agent` 時為 `control,recording,activity` | 每個頁面都用頂端列取代 dock，例如 `activity,logout`、`all` 或 `none`；見[頂端列](#頂端列) |
@@ -309,6 +309,8 @@ agent 用 agent token 時，核准才擋得住 agent 自己核准自己。用網
 |---|---|
 | `desktop:observe` | 截圖、視窗清單、`wait`、action journal |
 | `desktop:act` | 點擊、移動、拖曳、捲動、按鍵、打字、`resolve_action` |
+| `browser:observe` | `browser_snapshot` |
+| `browser:act` | `browser_click_ref`、`browser_fill_ref` |
 | `browser:cdp` | Browser API：整個 Chromium，包括 cookie 與儲存的密碼 |
 | `exec` | 以桌面使用者身分執行指令 |
 | `file:read`、`file:write` | home 裡的檔案 |
@@ -455,6 +457,25 @@ curl -X PUT -H 'Authorization: Bearer secret' -H 'Content-Type: application/json
 - 打的文字、`exec` 的指令和剪貼簿的文字預設只記長度，要設 `RECORD_TEXT=true` 才存內容，因為 `vncd` 分不出哪個是密碼。畫面會照實拍下螢幕上的東西，跟其他路徑一樣受 web 密碼保護。
 - 記憶體裡保留最近 500 筆、最多 64 MiB 的畫面。設 `ACTION_LOG_DIR` 可以同時存到磁碟。
 - `RECORD_AFTER_MS`、`RECORD_INTERVAL_MS` 和 `RECORD_THRESHOLD` 調整錄製方式，最後一個是變動像素的百分比；預設分別是 `5000`、`500` 和 `0.1`。
+
+### 讀網頁：browser snapshot
+
+透過 MCP，agent 可以用 `browser_snapshot` 把 Chromium 分頁讀成文字，再用 `browser_click_ref`、`browser_fill_ref` 對讀到的元素操作，不需要外部瀏覽器工具：
+
+```text
+snap_3 of tab 141E3D57… "Sign in" https://example.com/login
+- heading "Sign in" [e4]
+- textbox "Email" [e6]
+- textbox "Password" (password) [e7]
+- button "Continue" [e8]
+```
+
+- iframe、跨站 iframe、shadow root 與 portal 裡的元素都在樹裡。password 欄位永遠不顯示值。
+- ref 只能用分頁最新那份 snapshot 的，而且元素的 role 與名稱要沒變。控制權換手後，所有 ref 都失效。
+- 點擊會先把元素捲進畫面，被其他東西蓋住時拒絕，並送出真實的滑鼠事件。填寫會以打字的方式取代欄位內容。
+- 點擊與填寫會寫進 action journal、接手時停住、可以透過 `APPROVAL_REQUIRED` 要求核准，也會出現在活動紀錄。
+
+在一個有巢狀與跨站 iframe、shadow root、portal 和虛擬列表的頁面上，snapshot 的大小約是 Playwright MCP 的一半，耗時 9 ms，對方約 245 ms。
 
 ### Browser API
 

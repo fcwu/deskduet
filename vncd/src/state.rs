@@ -165,6 +165,10 @@ pub struct AppState {
     pub tokens: Arc<crate::tokens::Tokens>,
     /// Calls waiting for, or holding, the person's approval.
     pub approvals: crate::approvals::Approvals,
+    /// Chromium, started on demand for the Browser API and snapshots.
+    pub browser: Arc<crate::browser::Browser>,
+    /// Browser snapshots and their refs.
+    pub snapshots: crate::snapshot::Snapshots,
 }
 
 #[derive(Debug, serde::Serialize, PartialEq)]
@@ -232,6 +236,7 @@ impl AppState {
         let (event, _) = watch::channel(0);
         let journal = crate::journal::Journal::open(&cfg.state_dir);
         let tokens = Arc::new(crate::tokens::Tokens::open(&cfg.state_dir));
+        let browser = crate::browser::Browser::new(&cfg);
         Arc::new_cyclic(|me: &std::sync::Weak<Self>| {
             let recorder = Recorder::new(cfg.record.clone(), agent.clone());
             let control = (cfg.mode == Mode::Agent).then(Control::default);
@@ -262,6 +267,8 @@ impl AppState {
                 journal,
                 tokens,
                 approvals: Default::default(),
+                browser,
+                snapshots: Default::default(),
             }
         })
     }
@@ -503,6 +510,7 @@ impl AppState {
         if c.set(by) {
             info!("the desktop is now controlled by the {}", by.as_str());
             self.observations.invalidate();
+            self.snapshots.invalidate();
             self.notify();
         }
         true

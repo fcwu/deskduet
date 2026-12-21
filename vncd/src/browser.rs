@@ -64,6 +64,15 @@ impl Browser {
         })
     }
 
+    pub fn port(&self) -> u16 {
+        self.port
+    }
+
+    /// Start Chromium if nothing listens on the DevTools port.
+    pub async fn ensure(&self) -> Result<(), String> {
+        self.reach().await.map(drop)
+    }
+
     async fn connect(&self) -> std::io::Result<TcpStream> {
         TcpStream::connect(("127.0.0.1", self.port)).await
     }
@@ -128,13 +137,11 @@ pub async fn close(port: u16, timeout: Duration) -> bool {
     }
 }
 
-async fn close_and_wait(port: u16) -> std::io::Result<bool> {
+/// `GET` a DevTools JSON endpoint, such as `/json/version`, on `port`.
+pub async fn devtools_json(port: u16, path: &str) -> std::io::Result<Value> {
     let bad = |m: &str| std::io::Error::new(std::io::ErrorKind::InvalidData, m.to_string());
-    let Ok(mut s) = TcpStream::connect(("127.0.0.1", port)).await else {
-        return Ok(false);
-    };
-    s.write_all(&request_head("GET", "/json/version", port, &[]))
-        .await?;
+    let mut s = TcpStream::connect(("127.0.0.1", port)).await?;
+    s.write_all(&request_head("GET", path, port, &[])).await?;
     // Chromium keeps the connection open, so read only what it announced.
     let head = read_head(&mut s).await?;
     let len: usize = head
@@ -151,7 +158,16 @@ async fn close_and_wait(port: u16) -> std::io::Result<bool> {
         body.extend_from_slice(&chunk[..n]);
     }
     body.truncate(len);
-    let v: Value = serde_json::from_slice(&body).map_err(|_| bad("bad /json/version"))?;
+    serde_json::from_slice(&body).map_err(|_| bad("bad DevTools JSON"))
+}
+
+async fn close_and_wait(port: u16) -> std::io::Result<bool> {
+    let bad = |m: &str| std::io::Error::new(std::io::ErrorKind::InvalidData, m.to_string());
+    let v = match devtools_json(port, "/json/version").await {
+        Ok(v) => v,
+        Err(e) if e.kind() == std::io::ErrorKind::ConnectionRefused => return Ok(false),
+        Err(e) => return Err(e),
+    };
     let path = v["webSocketDebuggerUrl"]
         .as_str()
         .and_then(|u| u.strip_prefix("ws://"))

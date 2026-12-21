@@ -111,7 +111,7 @@ docker run -d -p 6080:80 \
 | `MODE` | `person` | `agent` for a desktop an AI agent drives while you watch: take over and hand back, a top bar, agent input recorded; see [A desktop for a person or for an agent](#a-desktop-for-a-person-or-for-an-agent) |
 | `AGENT_API` | `true` | `false` turns off the screenshot, input, MCP and browser endpoints for AI agents; see [Agent API and MCP](#agent-api-and-mcp) |
 | `OBSERVATION_CHECK` | `implicit` with `MODE=agent`, else `off` | Refuse input aimed at a screen that changed since the agent's screenshot: `implicit`, `strict` (also refuse input before any screenshot) or `off`; see [Input aimed at an old screen](#input-aimed-at-an-old-screen) |
-| `APPROVAL_REQUIRED` | Tools whose every agent call waits for the person's approval: any of `click`, `move`, `drag`, `scroll`, `key`, `type`, `exec`, `write_file`, `clipboard_set`, separated by commas. Default none |
+| `APPROVAL_REQUIRED` | Tools whose every agent call waits for the person's approval: any of `click`, `move`, `drag`, `scroll`, `key`, `type`, `exec`, `write_file`, `clipboard_set`, `browser_click_ref`, `browser_fill_ref`, separated by commas. Default none |
 | `VNCD_STATE_DIR` | `/var/lib/deskduet` | Where vncd keeps the action journal; see [Retries and cut-off actions](#retries-and-cut-off-actions) |
 | `TAKE_OVER_STRICT` | `true` | With `MODE=agent`, a take over also refuses the Browser API, closes its open connections and kills a running `exec` command; `false` leaves them alone; see [What a take over stops](#what-a-take-over-stops) |
 | `TOP_BAR` | `control,recording,activity` with `MODE=agent` | Show the top bar instead of the dock on every page, e.g. `activity,logout`, `all` or `none`; see [Top bar](#top-bar) |
@@ -315,6 +315,8 @@ The web password opens everything: the page, every MCP tool, `exec`, files and C
 |---|---|
 | `desktop:observe` | screenshots, the window list, `wait`, the action journal |
 | `desktop:act` | click, move, drag, scroll, keys, typing, `resolve_action` |
+| `browser:observe` | `browser_snapshot` |
+| `browser:act` | `browser_click_ref`, `browser_fill_ref` |
 | `browser:cdp` | the Browser API: all of Chromium, its cookies and saved passwords included |
 | `exec` | commands as the desktop user |
 | `file:read`, `file:write` | files in the home |
@@ -461,6 +463,25 @@ curl -X PUT -H 'Authorization: Bearer secret' -H 'Content-Type: application/json
 - Typed text, `exec` commands and clipboard text are not stored unless `RECORD_TEXT=true`, only their length, since `vncd` cannot tell a password from anything else. Frames show whatever was on the screen; they are behind the web password like everything else.
 - The last 500 records, at most 64 MiB of frames, are kept in memory. Set `ACTION_LOG_DIR` to keep them on disk as well.
 - `RECORD_AFTER_MS`, `RECORD_INTERVAL_MS` and `RECORD_THRESHOLD`, a percentage of changed pixels, tune the window; their defaults are `5000`, `500` and `0.1`.
+
+### Reading web pages: browser snapshot
+
+Over MCP, an agent can read the Chromium tab as text with `browser_snapshot` and act on what it read with `browser_click_ref` and `browser_fill_ref`, with no outside browser tool:
+
+```text
+snap_3 of tab 141E3D57… "Sign in" https://example.com/login
+- heading "Sign in" [e4]
+- textbox "Email" [e6]
+- textbox "Password" (password) [e7]
+- button "Continue" [e8]
+```
+
+- Elements in iframes, cross-site iframes, shadow roots and portals are in the tree. Password fields never show their value.
+- A ref works only from the latest snapshot of its tab, and only while the element keeps its role and name. Control changing hands retires every ref.
+- A click scrolls the element into view and is refused when something covers it; it sends real mouse events. A fill replaces the field's text as typed input.
+- Clicks and fills go through the action journal, stop on a take over, can need approval through `APPROVAL_REQUIRED`, and show in the activity log.
+
+On a page with nested and cross-site iframes, shadow roots, a portal and a virtualized list, a snapshot was about half the size of Playwright MCP's and took 9 ms against about 245 ms.
 
 ### Browser API
 
