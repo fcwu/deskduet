@@ -310,14 +310,18 @@ An approval stops an agent from approving itself only when the agent uses an age
 
 The web password opens everything: the page, every MCP tool, `exec`, files and Chromium with its cookies. Give agents tokens instead. Open the dock settings, choose Agent tokens, and make one per agent with only the scopes it needs:
 
-| Scope | Opens |
-|---|---|
-| `desktop:observe` | screenshots, the window list, `wait`, the action journal |
-| `desktop:act` | click, move, drag, scroll, keys, typing, `resolve_action` |
-| `browser:cdp` | the Browser API: all of Chromium, its cookies and saved passwords included |
-| `exec` | commands as the desktop user |
-| `file:read`, `file:write` | files in the home |
-| `clipboard:read`, `clipboard:write` | the clipboard |
+| Scope | Opens | MCP tools | Can act as you |
+|---|---|---|---|
+| `desktop:observe` | Screenshots, the window list, waiting for the screen, the action journal | `screenshot`, `list_windows`, `wait`, `actions` |  |
+| `desktop:act` | Mouse and keyboard on the desktop, typing into a terminal included | `click`, `move`, `drag`, `scroll`, `key`, `type`, `resolve_action` | yes |
+| `browser:cdp` | The Browser API at `/api/browser`: all of Chromium, its cookies and saved passwords included | — | yes |
+| `exec` | Commands as the desktop user | `exec` | yes |
+| `file:read` | Read files in the home | `read_file` |  |
+| `file:write` | Write files in the home, startup scripts such as `.bashrc` included | `write_file` | yes |
+| `clipboard:read` | Read the clipboard | `clipboard_get` |  |
+| `clipboard:write` | Set the clipboard | `clipboard_set` |  |
+
+"Can act as you": on a root desktop or with the default `PASSWORD`, these scopes can reach the web password, so the agent can act as you. See below.
 
 ```shell
 claude mcp add --transport http desktop http://localhost:6080/api/mcp \
