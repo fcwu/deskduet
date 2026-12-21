@@ -16,7 +16,10 @@
   fieldset { border: 1px solid var(--line); border-radius: 8px; padding: 16px; }
   legend { font-weight: 600; padding: 0 6px; }
   label { display: block; margin: 6px 0; }
-  .scopes label { display: inline-flex; gap: 6px; margin-right: 16px; }
+  .scopes label { display: flex; gap: 8px; align-items: flex-start; margin: 8px 0; }
+  .scopes input { margin-top: 3px; }
+  .scopes .hint { display: block; }
+  .risk { color: var(--danger); border: 1px solid var(--danger); border-radius: 4px; padding: 0 4px; font-size: 11px; margin-left: 6px; }
   .hint { color: var(--muted); font-size: 12px; }
   input[type=text], input[type=number] { font: inherit; padding: 4px 6px; }
   button { font: inherit; padding: 5px 12px; border-radius: 6px; border: 1px solid var(--line); background: transparent; cursor: pointer; }
@@ -50,7 +53,6 @@
     <legend>New token</legend>
     <label>Label <input type="text" id="label" maxlength="80" required placeholder="e.g. Claude Code on my laptop"></label>
     <div class="scopes" id="scopes"></div>
-    <p class="hint">browser:cdp opens all of Chromium, its cookies and saved passwords included. exec runs any command as the desktop user.</p>
     <label>Expires after <input type="number" id="hours" min="1" placeholder="never"> hours</label>
     <div id="error"></div>
     <button class="primary" type="submit">Make token</button>
@@ -58,17 +60,17 @@
 </form>
 
 <script>
-const TIPS = {
-  'desktop:observe': 'screenshots, window list, wait, the action journal',
-  'desktop:act': 'click, type, keys, drag, scroll',
-  'browser:observe': 'browser snapshots',
-  'browser:act': 'click and fill on snapshot refs',
-  'browser:cdp': 'the Browser API (CDP): all of Chromium',
-  'exec': 'run commands',
-  'file:read': 'read files in the home',
-  'file:write': 'write files in the home',
-  'clipboard:read': 'read the clipboard',
-  'clipboard:write': 'set the clipboard',
+const SCOPES = {
+  'desktop:observe': { desc: 'Screenshots, the window list, waiting for the screen, the action journal', tools: 'screenshot, list_windows, wait, actions', risky: false },
+  'desktop:act': { desc: 'Mouse and keyboard on the desktop, typing into a terminal included', tools: 'click, move, drag, scroll, key, type, resolve_action', risky: true },
+  'browser:observe': { desc: 'Read web pages as accessibility snapshots', tools: 'browser_snapshot', risky: false },
+  'browser:act': { desc: 'Act on web pages through snapshot refs', tools: 'browser_click_ref, browser_fill_ref', risky: false },
+  'browser:cdp': { desc: 'The Browser API at /api/browser: all of Chromium, its cookies and saved passwords included', tools: '', risky: true },
+  'exec': { desc: 'Commands as the desktop user', tools: 'exec', risky: true },
+  'file:read': { desc: 'Read files in the home', tools: 'read_file', risky: false },
+  'file:write': { desc: 'Write files in the home, startup scripts such as .bashrc included', tools: 'write_file', risky: true },
+  'clipboard:read': { desc: 'Read the clipboard', tools: 'clipboard_get', risky: false },
+  'clipboard:write': { desc: 'Set the clipboard', tools: 'clipboard_set', risky: false },
 };
 const api = (path, opts = {}) => fetch('api/' + path, {
   credentials: 'same-origin',
@@ -94,8 +96,13 @@ async function load() {
   limit.textContent = limit_warning ? `Tokens do not hold agents back here: ${limit_warning}.` : '';
   const box = document.getElementById('scopes');
   if (!box.children.length) {
-    box.innerHTML = scopes.map(s =>
-      `<label title="${esc(TIPS[s] || '')}"><input type="checkbox" value="${esc(s)}" ${s === 'desktop:observe' ? 'checked' : ''}> ${esc(s)}</label>`).join('');
+    box.innerHTML = scopes.map(s => {
+      const d = SCOPES[s] || {};
+      const risk = d.risky && limit_warning ? '<span class="risk">can act as you here</span>' : '';
+      const tools = d.tools ? ` MCP: ${esc(d.tools)}` : '';
+      return `<label><input type="checkbox" value="${esc(s)}" ${s === 'desktop:observe' ? 'checked' : ''}>
+        <span><code>${esc(s)}</code>${risk}<span class="hint">${esc(d.desc || '')}.${tools}</span></span></label>`;
+    }).join('');
   }
   list.innerHTML = tokens.length ? tokens.map(t => `<tr>
       <td>${esc(t.label)}<div class="hint"><code>ddt_${esc(t.id)}_…</code></div></td>
