@@ -12,7 +12,7 @@
 
 ## 3. Docs
 
-- [x] 3.1 README and README.zh-TW, saying neither isolation is a sandbox
+- [x] 3.1 README and README.zh-TW, saying neither isolation is a sandbox, with `browser_task_start` and `browser_task_stop` in the scope tables; the same on `tokens.html`
 
 ## 4. Check
 
