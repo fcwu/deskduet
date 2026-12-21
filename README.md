@@ -332,6 +332,16 @@ claude mcp add --transport http desktop http://localhost:6080/api/mcp \
 
 Tokens need `WEB_PASSWORD`; without it the agent API is open to everybody anyway. They are kept in `tokens.json` under `VNCD_STATE_DIR`, hashed; the token itself is shown once.
 
+Tokens hold an agent back only when the desktop user cannot read the web password. A token with `desktop:act` can type into a terminal, so it can do what `exec` does. Run the desktop as another user with its own sudo password:
+
+```bash
+docker run -p 6080:80 -e WEB_PASSWORD=secret -e USER=doro -e PASSWORD=sudo-secret -e AGENT_API=true ghcr.io/fcwu/deskduet
+```
+
+- With `USER` left at `root`, a root terminal reads the web password. Only a token that cannot type, run commands, write files or use raw CDP stays limited.
+- With `PASSWORD` left at `ubuntu`, the agent can guess the sudo password and become root.
+- In both cases vncd logs a warning when a token is made, and the Agent tokens page shows it.
+
 ### A desktop for a person or for an agent
 
 DeskDuet has two uses, and `MODE` picks the defaults for each. Settings you give yourself always win, and `MODE` does not turn the agent API on or off; that stays `AGENT_API`.
