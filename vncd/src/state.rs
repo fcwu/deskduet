@@ -175,9 +175,6 @@ pub struct StateConfig {
     pub top_bar: Option<String>,
     /// The recording mode, which `/api/record` can change.
     pub record_mode: crate::record::Mode,
-    /// `TAKE_OVER_STRICT`: a take over also stops the Browser API and
-    /// running commands.
-    pub take_over_strict: bool,
 }
 
 #[derive(Debug, serde::Serialize, PartialEq)]
@@ -336,7 +333,6 @@ impl AppState {
                 mode: self.cfg.mode,
                 top_bar: self.cfg.top_bar.clone(),
                 record_mode: self.recorder.mode(),
-                take_over_strict: self.cfg.take_over_strict,
             },
             control: self.control(),
             recording: self.recorder.recording(),
@@ -396,14 +392,10 @@ impl AppState {
 
     /// Take over (`person`) or hand back (`agent`). False in `MODE=person`,
     /// which has no control state.
-    /// What a strict take over stops follows this: `true` while the person
-    /// has taken over. `None` when nothing is stopped for a take over:
-    /// `MODE=person` or `TAKE_OVER_STRICT=false`.
-    pub fn strict_take_over(&self) -> Option<tokio::sync::watch::Receiver<bool>> {
-        self.control
-            .as_ref()
-            .filter(|_| self.cfg.take_over_strict)
-            .map(Control::watch)
+    /// What a take over stops follows this: `true` while the person has
+    /// taken over. `None` in `MODE=person`, which has no take over.
+    pub fn take_over_watch(&self) -> Option<tokio::sync::watch::Receiver<bool>> {
+        self.control.as_ref().map(Control::watch)
     }
 
     pub fn set_control(&self, by: By) -> bool {

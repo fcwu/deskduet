@@ -129,9 +129,6 @@ pub struct Config {
     /// `MODE`: `person`, the default, or `agent`; it picks the defaults of
     /// `RECORD` and `TOP_BAR` and whether the person can take over.
     pub mode: crate::control::Mode,
-    /// `TAKE_OVER_STRICT`, on unless set false: in `MODE=agent` a take over
-    /// also stops the Browser API and commands `exec` is running.
-    pub take_over_strict: bool,
     /// The top bar's items for every page, `none` for no bar and no dock,
     /// `None` for the dock: `TOP_BAR`, or else `MODE`'s default.
     pub top_bar: Option<String>,
@@ -245,10 +242,6 @@ impl Config {
                 r
             },
             mode,
-            take_over_strict: get("TAKE_OVER_STRICT")
-                .map(|v| parse_bool("TAKE_OVER_STRICT", &v))
-                .transpose()?
-                .unwrap_or(true),
             user,
             home,
         })
@@ -426,14 +419,6 @@ mod tests {
                 .unwrap()
                 .agent_api
         );
-
-        assert!(c.take_over_strict, "strict take over by default");
-        assert!(
-            !cfg(&[("MODE", "agent"), ("TAKE_OVER_STRICT", "false")])
-                .unwrap()
-                .take_over_strict
-        );
-        assert!(cfg(&[("TAKE_OVER_STRICT", "sometimes")]).is_err());
 
         // Explicit settings win in either mode.
         let c = cfg(&[("MODE", "agent"), ("RECORD", "off"), ("TOP_BAR", "none")]).unwrap();
