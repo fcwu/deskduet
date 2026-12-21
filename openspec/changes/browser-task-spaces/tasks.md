@@ -16,4 +16,4 @@
 
 ## 4. Check
 
-- [ ] 4.1 On a built xfce4 image: an isolated task does not see a cookie the shared profile has and a shared task does; calls without a task get a tab no task holds; a ref from one task's tab is refused for another; taking one task over pauses it and Stop closes its tabs
+- [x] 4.1 On a built xfce4 image: an isolated task does not see a cookie the shared profile has and a shared task does; calls without a task get a tab no task holds; a ref from one task's tab is refused for another; taking one task over pauses it and Stop closes its tabs
