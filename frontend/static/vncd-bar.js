@@ -296,13 +296,15 @@ body.vncd_bar_on #vncFrame { top: var(--vncd-bar-h); height: calc(100% - var(--v
     who.style.setProperty('--c', COLOR[by]);
     who.querySelector('span').textContent = by === 'person' ?
       (embedded ? 'You' : 'You are in control') : (embedded ? 'Agent' : 'Agent in control');
+    const loose = state && state.config.takeOverStrict === false ?
+      '. The Browser API keeps working while taken over' : '';
     who.title = by === 'person' ?
-      'You took over: agent input is refused until you hand back' :
+      'You took over: agent input is refused until you hand back' + loose :
       'The agent may act; click, scroll or type on the desktop to take over';
     const pill = bar.querySelector('[data-item=control]');
     const text = by === 'person' ? 'Hand back' : 'Take over';
     if (pill.textContent !== text) pill.textContent = text;
-    pill.title = by === 'person' ? 'Hand back: let the agent act again' :
+    pill.title = by === 'person' ? 'Hand back: let the agent act again' + loose :
       'Take over: stop the agent; clicking, scrolling or typing on the desktop does the same';
     pill.classList.toggle('vncd_accent', by === 'person');
     pill.disabled = switching;

@@ -110,6 +110,7 @@ docker run -d -p 6080:80 \
 | `RELATIVE_URL_ROOT` | | Serve under `/<prefix>/` as well; see [Serving under a sub-path](#serving-under-a-sub-path) |
 | `MODE` | `person` | `agent` for a desktop an AI agent drives while you watch: take over and hand back, a top bar, agent input recorded; see [A desktop for a person or for an agent](#a-desktop-for-a-person-or-for-an-agent) |
 | `AGENT_API` | `true` | `false` turns off the screenshot, input, MCP and browser endpoints for AI agents; see [Agent API and MCP](#agent-api-and-mcp) |
+| `TAKE_OVER_STRICT` | `true` | With `MODE=agent`, a take over also refuses the Browser API, closes its open connections and kills a running `exec` command; `false` leaves them alone; see [What a take over stops](#what-a-take-over-stops) |
 | `TOP_BAR` | `control,recording,activity` with `MODE=agent` | Show the top bar instead of the dock on every page, e.g. `activity,logout`, `all` or `none`; see [Top bar](#top-bar) |
 | `RECORD` | `off`, or `agent` with `MODE=agent` | Record the screen around input: `agent` for agent input, `all` for the person's input too, `off` for nothing; see [Activity log](#activity-log) |
 | `RECORD_TEXT` | `false` | `true` stores typed text in the activity log; otherwise only how many characters were typed |
@@ -296,7 +297,21 @@ With `MODE=agent`, either the agent or you control the desktop. It starts with t
 
 <img src="screenshots/agent-taken-over.jpg" width=700 alt="After a click on the desktop the bar shows You are in control and Hand back"/>
 
-`GET /api/control` answers `{"by": "agent"}` or `{"by": "person"}`, and `/api/state` reports it as `control`. The page takes over with `PUT /api/control` and `{"by": "person"}` and hands back with `{"by": "agent"}`, behind the web password like the rest of the API. There is no MCP tool for it, so an agent cannot take control back by itself. The Browser API is not stopped by a take over.
+`GET /api/control` answers `{"by": "agent"}` or `{"by": "person"}`, and `/api/state` reports it as `control`. The page takes over with `PUT /api/control` and `{"by": "person"}` and hands back with `{"by": "agent"}`, behind the web password like the rest of the API. There is no MCP tool for it, so an agent cannot take control back by itself.
+
+#### What a take over stops
+
+An agent can change the desktop in more than one way. With the default `TAKE_OVER_STRICT=true`, a take over stops all of them:
+
+| Way | While you are in control |
+|---|---|
+| `/api/input`, `/api/type`, MCP `click`, `move`, `drag`, `scroll`, `key`, `type` | refused with `423` |
+| MCP `exec` | refused; a command still running when you take over is killed with its process group |
+| MCP `write_file`, `clipboard_set` | refused |
+| Browser API (`/api/browser`, `/json`, `/devtools`) | refused with `423`; open CDP connections are closed, so Playwright and other CDP clients have to reconnect after you hand back |
+| Screenshots, `wait`, the window list, `read_file`, `clipboard_get` | keep working |
+
+With `TAKE_OVER_STRICT=false` the Browser API keeps working and running commands keep running; the bar and the dock say so in their tooltips while you are in control. A program that a command started with `setsid` or `nohup` leaves the command's process group and is not killed.
 
 ### Top bar
 

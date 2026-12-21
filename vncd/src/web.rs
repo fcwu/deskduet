@@ -1054,7 +1054,12 @@ async fn api_browser(State(ctx): State<Ctx>, Ended(end): Ended, req: Request) ->
         recorder.event(format!("Browser API client connected: {path}"));
         Box::new(BrowserClient { recorder, path })
     });
-    browser::proxy(&ctx.browser, &ctx.state.cfg, req, end, Some(on_open)).await
+    // A strict take over refuses the Browser API and ends its WebSockets.
+    let stop = ctx.state.strict_take_over();
+    if stop.as_ref().is_some_and(|taken| *taken.borrow()) {
+        return taken_over();
+    }
+    browser::proxy(&ctx.browser, &ctx.state.cfg, req, end, stop, Some(on_open)).await
 }
 
 struct BrowserClient {
@@ -1933,6 +1938,63 @@ mod tests {
         })
         .await;
         assert!(closed.is_ok(), "browser socket still open after log out");
+    }
+
+    #[tokio::test]
+    async fn browser_api_stops_on_a_strict_take_over() {
+        use tokio_tungstenite::tungstenite::Message as M;
+        let (port, seen) = fake_devtools().await;
+        let (svc, _d) = browser_app(&[("AGENT_API", "true"), ("MODE", "agent")], port);
+        let addr = serve(svc.clone()).await;
+        let url = format!("ws://{addr}/api/browser/devtools/browser/b1");
+        let mut ws = tokio_tungstenite::connect_async(&url).await.unwrap().0;
+        ws.send(M::Text("hi".into())).await.unwrap();
+        let m = tokio::time::timeout(Duration::from_secs(5), ws.next())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        assert_eq!(m, M::Text("echo hi".into()));
+        assert_eq!(put_control(&svc, "person").await.0, StatusCode::OK);
+        let closed = tokio::time::timeout(Duration::from_secs(5), async {
+            while let Some(Ok(_)) = ws.next().await {}
+        })
+        .await;
+        assert!(
+            closed.is_ok(),
+            "browser socket still open after the take over"
+        );
+        let asked = seen.lock().unwrap().len();
+        let (status, _, body) = send(&svc, "GET", "/api/browser/json/version", &[], "").await;
+        assert_eq!(status, StatusCode::LOCKED);
+        assert!(String::from_utf8_lossy(&body).contains(TAKEN_OVER));
+        assert!(tokio_tungstenite::connect_async(&url).await.is_err());
+        assert_eq!(
+            seen.lock().unwrap().len(),
+            asked,
+            "nothing reached Chromium"
+        );
+        assert_eq!(state_data(&svc).await["config"]["takeOverStrict"], true);
+        put_control(&svc, "agent").await;
+        let (status, _, _) = send(&svc, "GET", "/api/browser/json/version", &[], "").await;
+        assert_eq!(status, StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn browser_api_keeps_working_without_strict_take_over() {
+        let (port, _) = fake_devtools().await;
+        let (svc, _d) = browser_app(
+            &[
+                ("AGENT_API", "true"),
+                ("MODE", "agent"),
+                ("TAKE_OVER_STRICT", "false"),
+            ],
+            port,
+        );
+        put_control(&svc, "person").await;
+        let (status, _, _) = send(&svc, "GET", "/api/browser/json/version", &[], "").await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(state_data(&svc).await["config"]["takeOverStrict"], false);
     }
 
     /// A VNC server with VNC authentication that, once in, sends `INIT`

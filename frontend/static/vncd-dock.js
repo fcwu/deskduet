@@ -648,7 +648,7 @@ function apiUrl(name, search) {
 
 // controlled: MODE=agent, so the person can take over; takenOver: the
 // control state is person; switching: a PUT is on its way.
-const agent = { seq: 0, text: '', x: null, y: null, at: 0, controlled: false, takenOver: false, switching: false };
+const agent = { seq: 0, text: '', x: null, y: null, at: 0, controlled: false, takenOver: false, switching: false, strict: true };
 
 function agentWorking() {
   return agent.seq > 0 && performance.now() - agent.at < WORKING_MS;
@@ -694,7 +694,8 @@ function syncAgent() {
   b.hidden = !agent.controlled;
   const tip = agent.takenOver ? _('Hand back') : _('Take over');
   if (b.textContent !== tip) b.textContent = tip;
-  b.title = agent.takenOver ? _('Let the agent act again') :
+  b.title = agent.takenOver ? _('Let the agent act again') +
+    (agent.strict ? '' : '. ' + _('The Browser API keeps working while taken over')) :
     _('Stop the agent; using the desktop does the same');
   b.classList.toggle('vncd_accent', agent.takenOver);
   if (working || agent.takenOver) show();
@@ -710,6 +711,7 @@ let stateSeen = false;
 function onState(d) {
   if (d.config.webPassword) wrap.querySelector('[data-row=logout]').hidden = false;
   agent.controlled = d.config.mode === 'agent';
+  agent.strict = d.config.takeOverStrict !== false;
   if (!agent.switching) agent.takenOver = d.control === 'person';
   const a = d.agentAction;
   if (a && a.seq !== agent.seq) {

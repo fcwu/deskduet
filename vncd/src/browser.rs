@@ -15,6 +15,7 @@ use hyper_util::rt::TokioIo;
 use serde_json::Value;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
+use tokio::sync::watch;
 use tracing::{info, warn};
 
 use crate::auth::SessionEnd;
@@ -341,6 +342,7 @@ pub async fn proxy(
     cfg: &Config,
     mut req: Request,
     end: SessionEnd,
+    stop: Option<watch::Receiver<bool>>,
     on_open: Option<OnOpen>,
 ) -> Response {
     let path = req.uri().path();
@@ -372,7 +374,17 @@ pub async fn proxy(
             }
         }
         let on_upgrade = hyper::upgrade::on(&mut req);
-        return websocket(tcp, browser.port, &target, &extra, on_upgrade, end, on_open).await;
+        return websocket(
+            tcp,
+            browser.port,
+            &target,
+            &extra,
+            on_upgrade,
+            end,
+            stop,
+            on_open,
+        )
+        .await;
     }
     let (base_scheme, base) = public_base(req.headers(), cfg.relative_url_root.as_deref());
     let method = req.method().to_string();
@@ -436,7 +448,9 @@ pub async fn proxy(
 }
 
 /// Ask Chromium to upgrade, answer the client with Chromium's answer, and
-/// splice the two connections until either side or the session ends.
+/// splice the two connections until either side or the session ends, or
+/// `stop` reads `true`: the person took over.
+#[allow(clippy::too_many_arguments)]
 async fn websocket(
     mut tcp: TcpStream,
     port: u16,
@@ -444,6 +458,7 @@ async fn websocket(
     extra: &[(String, String)],
     on_upgrade: hyper::upgrade::OnUpgrade,
     end: SessionEnd,
+    stop: Option<watch::Receiver<bool>>,
     on_open: Option<OnOpen>,
 ) -> Response {
     let head = tokio::time::timeout(IO_TIMEOUT, async {
@@ -490,9 +505,19 @@ async fn websocket(
         if !early.is_empty() && client.write_all(&early).await.is_err() {
             return;
         }
+        let taken = async move {
+            if let Some(mut rx) = stop
+                && rx.wait_for(|taken| *taken).await.is_ok()
+            {
+                info!("browser api: closed for the take over");
+                return;
+            }
+            std::future::pending::<()>().await
+        };
         tokio::select! {
             _ = tokio::io::copy_bidirectional(&mut client, &mut tcp) => {}
             _ = end.wait() => {}
+            () = taken => {}
         }
     });
     res
