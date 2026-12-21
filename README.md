@@ -315,7 +315,7 @@ The web password opens everything: the page, every MCP tool, `exec`, files and C
 | `desktop:observe` | Screenshots, the window list, waiting for the screen, the action journal | `screenshot`, `list_windows`, `wait`, `actions` |  |
 | `desktop:act` | Mouse and keyboard on the desktop, typing into a terminal included | `click`, `move`, `drag`, `scroll`, `key`, `type`, `resolve_action` | yes |
 | `browser:observe` | Read web pages as accessibility snapshots | `browser_snapshot`, `browser_wait` |  |
-| `browser:act` | Act on web pages through snapshot refs | `browser_click_ref`, `browser_fill_ref`, `browser_run` |  |
+| `browser:act` | Act on web pages through snapshot refs | `browser_click_ref`, `browser_fill_ref`, `browser_run`, `browser_task_start`, `browser_task_stop` |  |
 | `browser:cdp` | The Browser API at `/api/browser`: all of Chromium, its cookies and saved passwords included | — | yes |
 | `exec` | Commands as the desktop user | `exec` | yes |
 | `file:read` | Read files in the home | `read_file` |  |
