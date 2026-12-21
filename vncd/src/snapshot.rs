@@ -285,6 +285,16 @@ impl Snapshots {
     }
 
     /// The control changed hands: every ref is stale.
+    /// The tab of `snapshot`, or of the latest snapshot.
+    pub fn page_of(&self, snapshot: Option<&str>) -> Option<String> {
+        let inner = self.0.lock().unwrap();
+        match snapshot {
+            Some(id) => inner.kept.iter().find(|s| s.id == id),
+            None => inner.kept.back(),
+        }
+        .map(|s| s.page.clone())
+    }
+
     pub fn invalidate(&self) {
         self.0.lock().unwrap().epoch += 1;
     }
@@ -636,6 +646,58 @@ pub async fn goto(port: u16, page: &str, url: &str, wait: Duration) -> Result<St
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
+}
+
+/// Open a tab at `url`, in a new browser context when `isolated`: the tab
+/// and the context, if one was made.
+pub async fn new_tab(port: u16, url: &str, isolated: bool) -> Result<(String, Option<String>)> {
+    let mut c = Conn::open(port).await?;
+    let context = if isolated {
+        let v = c
+            .call(
+                "Target.createBrowserContext",
+                json!({"disposeOnDetach": false}),
+                None,
+            )
+            .await?;
+        Some(
+            v["browserContextId"]
+                .as_str()
+                .ok_or_else(|| anyhow!("Chromium made no browser context"))?
+                .to_string(),
+        )
+    } else {
+        None
+    };
+    let mut params = json!({"url": url});
+    if let Some(ctx) = &context {
+        params["browserContextId"] = json!(ctx);
+    }
+    let v = c.call("Target.createTarget", params, None).await?;
+    let tab = v["targetId"]
+        .as_str()
+        .ok_or_else(|| anyhow!("Chromium opened no tab"))?
+        .to_string();
+    Ok((tab, context))
+}
+
+/// Close a task's tabs and throw away its browser context.
+pub async fn close_tabs(port: u16, tabs: &[String], context: Option<&str>) -> Result<()> {
+    let mut c = Conn::open(port).await?;
+    for t in tabs {
+        let _ = c
+            .call("Target.closeTarget", json!({"targetId": t}), None)
+            .await;
+    }
+    if let Some(ctx) = context {
+        c.call(
+            "Target.disposeBrowserContext",
+            json!({"browserContextId": ctx}),
+            None,
+        )
+        .await?;
+    }
+    Ok(())
 }
 
 /// Whether the page, or a same-origin frame of it, has a password field.

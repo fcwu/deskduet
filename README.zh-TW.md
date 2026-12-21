@@ -495,6 +495,17 @@ snap_3 of tab 141E3D57… "Sign in" https://example.com/login
 - 登入頁、captcha 或 `handoff` 步驟會交給你：卡片寫著 agent 需要你做什麼。接手、做完、交還，或按 Done；按「I will not」則告訴 agent 停下。agent 用 `browser_wait` 等待。
 - 用同一個 `run_id` 重送同樣的步驟時，已經做過的動作會跳過，所以續跑不會重複儲存或送出。
 
+### Browser task
+
+agent 可以用 `browser_task_start` 開自己的分頁，並把 task id 傳給 browser 工具，這樣兩個 task 之間、task 與你之間就不會動到彼此的分頁。沒帶 task 的呼叫不會碰任何 task 的分頁。
+
+- `isolated_context` 是預設值，開始時沒有 cookie 也沒有登入狀態，task 停止時整個丟掉。
+- `shared_profile` 使用瀏覽器本身的 profile：你在那裡登入過的網站，task 都能用。
+
+兩者都不是沙箱。它們和你自己的瀏覽跑在同一個 Chromium 裡，頁面能做的事情跟一般網頁一樣。
+
+開著的 task 會列在 dock 裡。Take over 只暫停那一個 task，其他照常進行；Hand back 讓它繼續；Stop 會關掉它的分頁。
+
 ### Browser API
 
 桌面上的 Chromium 也會開放 [Chrome DevTools Protocol](https://chromedevtools.github.io/devtools-protocol/)（CDP），透過 web port 的 `/api/browser` 連線。瀏覽器工具就能用網頁結構和元素參照操作，不用靠像素，操作的也是使用者正在看的那個視窗。有三種用法：

@@ -83,7 +83,8 @@ impl Scope {
                 Scope::DesktopAct
             }
             "browser_snapshot" | "browser_wait" => Scope::BrowserObserve,
-            "browser_click_ref" | "browser_fill_ref" | "browser_run" => Scope::BrowserAct,
+            "browser_click_ref" | "browser_fill_ref" | "browser_run" | "browser_task_start"
+            | "browser_task_stop" => Scope::BrowserAct,
             "exec" => Scope::Exec,
             "read_file" => Scope::FileRead,
             "write_file" => Scope::FileWrite,

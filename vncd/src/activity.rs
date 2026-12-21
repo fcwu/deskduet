@@ -119,6 +119,8 @@ pub fn tool_words(name: &str, args: &serde_json::Value) -> Option<String> {
         "browser_click_ref" => Some("Clicked in the browser".into()),
         "browser_fill_ref" => Some("Filled a field in the browser".into()),
         "browser_run" => Some("Ran browser steps".into()),
+        "browser_task_start" => Some("Opened a browser task".into()),
+        "browser_task_stop" => Some("Closed a browser task".into()),
         "write_file" => {
             let path = args.get("path").and_then(|p| p.as_str()).unwrap_or("");
             let file = path.trim_end_matches('/').rsplit('/').next().unwrap_or("");
