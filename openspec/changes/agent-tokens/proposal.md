@@ -11,6 +11,8 @@
 - Tokens are kept in `tokens.json` in `VNCD_STATE_DIR`, mode 0600, as MD5 of the 32 random bytes of the secret. Revoking or expiring a token closes its open connections.
 - The action journal records the label of the token that acted.
 - Tokens need `WEB_PASSWORD`: without it the agent API is open to anyone and the token API answers 409.
+- A token that can type reaches a terminal, so tokens limit an agent only when the desktop user cannot read the web password. vncd says so when the desktop runs as root or `PASSWORD` is the default: in the token API, on `tokens.html` and in the log.
+- `tokens.html` shows each scope with what it opens and the MCP tools that need it, and tags `desktop:act`, `browser:cdp`, `exec` and `file:write` as able to act as the person while that warning holds. The READMEs carry the same scope table.
 
 ## Capabilities
 
