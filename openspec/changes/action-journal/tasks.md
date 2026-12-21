@@ -11,4 +11,4 @@
 
 ## 3. Check
 
-- [ ] 3.1 On a built xfce4 image: an `exec` cut off by `docker restart` is uncertain afterwards, its key is refused, and it can be resolved; a confirmed action's key replays
+- [x] 3.1 On a built xfce4 image: an `exec` cut off by `docker restart` is uncertain afterwards, its key is refused, and it can be resolved; a confirmed action's key replays
