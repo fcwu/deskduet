@@ -23,6 +23,9 @@ pub const DESKTOP_FILE: &str = "/etc/vncd/desktop";
 
 /// Variables that carry secrets. They are removed from the environment of
 /// every child process.
+/// `PASSWORD` when it is not set: the desktop user's login and sudo password.
+pub const DEFAULT_PASSWORD: &str = "ubuntu";
+
 pub const SECRET_VARS: &[&str] = &["PASSWORD", "VNC_PASSWORD", "WEB_PASSWORD", "HTTP_PASSWORD"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -210,7 +213,7 @@ impl Config {
         }
         Ok(Self {
             cookie_name,
-            password: get("PASSWORD").unwrap_or_else(|| "ubuntu".into()),
+            password: get("PASSWORD").unwrap_or_else(|| DEFAULT_PASSWORD.into()),
             vnc_password: get("VNC_PASSWORD"),
             xvnc_args: split("XVNC_ARGS")?,
             resolution: get("RESOLUTION")
@@ -295,12 +298,50 @@ impl Config {
         })
     }
 
+    /// Why an agent token cannot hold an agent back, if it cannot: a token
+    /// that types can open a terminal, and a root terminal, or one that
+    /// `sudo` opens with a known password, reads the web password.
+    pub fn token_limit(&self) -> Option<TokenLimit> {
+        if self.web_password.is_none() {
+            None
+        } else if self.user == "root" {
+            Some(TokenLimit::RootDesktop)
+        } else if self.password == DEFAULT_PASSWORD {
+            Some(TokenLimit::DefaultSudoPassword)
+        } else {
+            None
+        }
+    }
+
     pub fn initial_resolution(&self) -> Resolution {
         self.resolution.unwrap_or(DEFAULT_RESOLUTION)
     }
 
     pub fn runtime_dir(&self) -> PathBuf {
         PathBuf::from(format!("/tmp/runtime-{}", self.user))
+    }
+}
+
+/// What keeps agent tokens from limiting an agent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TokenLimit {
+    /// `USER` is root.
+    RootDesktop,
+    /// `USER` is another account, but `PASSWORD` is the default.
+    DefaultSudoPassword,
+}
+
+impl TokenLimit {
+    pub fn warning(self) -> &'static str {
+        match self {
+            TokenLimit::RootDesktop => {
+                "the desktop runs as root: an agent token that can type, run commands, write files or use raw CDP can read the web password and act as the person. Set USER to another account and PASSWORD to a new value"
+            }
+            TokenLimit::DefaultSudoPassword => {
+                "PASSWORD is the default, so the desktop user's sudo password is known: an agent token that can type, run commands, write files or use raw CDP can become root, read the web password and act as the person. Set PASSWORD"
+            }
+        }
     }
 }
 
@@ -550,6 +591,21 @@ mod tests {
         assert_eq!(c.web_password.as_deref(), Some("a"));
         assert_eq!(cfg(&[("HTTP_PASSWORD", "")]).unwrap().web_password, None);
         assert_eq!(cfg(&[]).unwrap().web_password, None);
+    }
+
+    #[test]
+    fn token_limit() {
+        assert_eq!(
+            cfg(&[]).unwrap().token_limit(),
+            None,
+            "no password, no tokens"
+        );
+        let root = cfg(&[("WEB_PASSWORD", "a")]).unwrap();
+        assert_eq!(root.token_limit(), Some(TokenLimit::RootDesktop));
+        let user = cfg(&[("WEB_PASSWORD", "a"), ("USER", "doro")]).unwrap();
+        assert_eq!(user.token_limit(), Some(TokenLimit::DefaultSudoPassword));
+        let set = cfg(&[("WEB_PASSWORD", "a"), ("USER", "doro"), ("PASSWORD", "s3")]);
+        assert_eq!(set.unwrap().token_limit(), None);
     }
 
     #[test]
