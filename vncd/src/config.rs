@@ -132,6 +132,9 @@ pub struct Config {
     /// `TAKE_OVER_STRICT`, on unless set false: in `MODE=agent` a take over
     /// also stops the Browser API and commands `exec` is running.
     pub take_over_strict: bool,
+    /// `OBSERVATION_CHECK`: whether input is checked against the screen
+    /// the agent saw; `implicit` with `MODE=agent`, else `off`.
+    pub observation_check: crate::observe::Check,
     /// The top bar's items for every page, `none` for no bar and no dock,
     /// `None` for the dock: `TOP_BAR`, or else `MODE`'s default.
     pub top_bar: Option<String>,
@@ -245,6 +248,11 @@ impl Config {
                 r
             },
             mode,
+            observation_check: match get("OBSERVATION_CHECK") {
+                Some(v) => crate::observe::Check::parse(&v)?,
+                None if mode == crate::control::Mode::Agent => crate::observe::Check::Implicit,
+                None => crate::observe::Check::Off,
+            },
             take_over_strict: get("TAKE_OVER_STRICT")
                 .map(|v| parse_bool("TAKE_OVER_STRICT", &v))
                 .transpose()?
@@ -428,6 +436,18 @@ mod tests {
         );
 
         assert!(c.take_over_strict, "strict take over by default");
+        assert_eq!(c.observation_check, crate::observe::Check::Implicit);
+        assert_eq!(
+            cfg(&[]).unwrap().observation_check,
+            crate::observe::Check::Off
+        );
+        assert_eq!(
+            cfg(&[("OBSERVATION_CHECK", "strict")])
+                .unwrap()
+                .observation_check,
+            crate::observe::Check::Strict
+        );
+        assert!(cfg(&[("OBSERVATION_CHECK", "maybe")]).is_err());
         assert!(
             !cfg(&[("MODE", "agent"), ("TAKE_OVER_STRICT", "false")])
                 .unwrap()

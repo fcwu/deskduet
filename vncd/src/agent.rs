@@ -181,6 +181,8 @@ pub struct InputRequest {
     pub actions: Vec<Action>,
     /// Why the agent acts, for the action log.
     pub note: Option<String>,
+    /// The screenshot the actions aim at; the latest when `None`.
+    pub observation_id: Option<String>,
 }
 
 /// A low-level step for the backend.
