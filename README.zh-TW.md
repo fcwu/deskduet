@@ -106,7 +106,6 @@ docker run -d -p 6080:80 \
 | `AGENT_API` | `true` | 設 `false` 關閉給 AI agent 用的截圖、輸入、MCP 和瀏覽器 endpoint；見 [Agent API 與 MCP](#agent-api-與-mcp) |
 | `OBSERVATION_CHECK` | `MODE=agent` 時為 `implicit`，否則 `off` | 拒絕瞄準舊畫面的輸入：`implicit`、`strict`（第一張截圖前的輸入也拒絕）或 `off`；見[瞄準舊畫面的輸入](#瞄準舊畫面的輸入) |
 | `VNCD_STATE_DIR` | `/var/lib/deskduet` | vncd 存放 action journal 的目錄；見[重試與中斷的動作](#重試與中斷的動作) |
-| `TAKE_OVER_STRICT` | `true` | `MODE=agent` 下，接手時一併拒絕 Browser API、關掉已開的連線，並結束執行中的 `exec` 指令；設 `false` 則不管這些；見[接手會停住什麼](#接手會停住什麼) |
 | `TOP_BAR` | `MODE=agent` 時為 `control,recording,activity` | 每個頁面都用頂端列取代 dock，例如 `activity,logout`、`all` 或 `none`；見[頂端列](#頂端列) |
 | `RECORD` | `off`；`MODE=agent` 時為 `agent` | 記錄輸入前後的畫面：`agent` 只記 agent 的輸入，`all` 連人的輸入也記，`off` 不記；見 [活動紀錄](#活動紀錄) |
 | `RECORD_TEXT` | `false` | 設 `true` 在活動紀錄裡存打的文字；否則只存打了幾個字 |
@@ -343,7 +342,7 @@ agent 操作時，頁面會畫出帶「Agent」標籤的游標，點擊處有漣
 
 #### 接手會停住什麼
 
-agent 改變桌面的途徑不只一條。預設 `TAKE_OVER_STRICT=true` 時，接手會全部停住：
+agent 改變桌面的途徑不只一條，接手會全部停住：
 
 | 途徑 | 你控制桌面期間 |
 |---|---|
@@ -353,7 +352,7 @@ agent 改變桌面的途徑不只一條。預設 `TAKE_OVER_STRICT=true` 時，�
 | Browser API（`/api/browser`、`/json`、`/devtools`） | 回 `423`；已開的 CDP 連線會被關掉，Playwright 等 CDP client 要等你交還後重連 |
 | 截圖、`wait`、視窗清單、`read_file`、`clipboard_get` | 照常可用 |
 
-設 `TAKE_OVER_STRICT=false` 時，Browser API 照常運作，執行中的指令也繼續跑；你控制桌面期間，頂端列和 dock 的提示會註明這一點。指令用 `setsid` 或 `nohup` 啟動的程式會離開該指令的 process group，不會被結束。
+指令用 `setsid` 或 `nohup` 啟動的程式會離開該指令的 process group，不會被結束；需要撐過接手的長時間工作可以這樣啟動。
 
 ### 頂端列
 
