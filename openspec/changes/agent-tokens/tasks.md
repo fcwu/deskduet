@@ -17,4 +17,4 @@
 
 ## 4. Check
 
-- [ ] 4.1 On a built xfce4 image with `WEB_PASSWORD`: make an observe-only token on `tokens.html`, see screenshots work and clicks, `exec` and CDP refused; revoke it and see it refused
+- [x] 4.1 On a built xfce4 image with `WEB_PASSWORD`: make an observe-only token on `tokens.html`, see screenshots work and clicks, `exec` and CDP refused; revoke it and see it refused
