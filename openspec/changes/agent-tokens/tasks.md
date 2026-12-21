@@ -5,7 +5,8 @@
 - [x] 1.3 Scope checks for HTTP agent endpoints, MCP `tools/call`, and a filtered `tools/list`
 - [x] 1.4 Token API for the person; refused for tokens and without `WEB_PASSWORD`
 - [x] 1.5 The journal records the token label
-- [x] 1.6 `cargo fmt`, `clippy -D warnings`, `cargo test`
+- [x] 1.6 Warn in the log, the token API and `tokens.html` when the desktop runs as root or `PASSWORD` is the default
+- [x] 1.7 `cargo fmt`, `clippy -D warnings`, `cargo test`
 
 ## 2. Web client
 
@@ -13,7 +14,7 @@
 
 ## 3. Docs
 
-- [x] 3.1 README and README.zh-TW
+- [x] 3.1 README and README.zh-TW, including the `USER` and `PASSWORD` a limited token needs
 
 ## 4. Check
 
