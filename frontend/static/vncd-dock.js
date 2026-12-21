@@ -176,8 +176,26 @@ function button(action, icon, tip) {
     `${svg(icon)}<span class="vncd_dock_tip">${esc(tip)}</span></button>`;
 }
 
+const approvalCss = `
+#vncd_approvals { position: fixed; right: 16px; bottom: 16px; z-index: 120; display: flex; flex-direction: column;
+  gap: 10px; width: 340px; max-width: calc(100vw - 32px); font: 13px Ubuntu, "Noto Sans", system-ui, sans-serif; }
+#vncd_approvals .vncd_apr { padding: 12px 14px; border-radius: 12px; color: #e8e8ea;
+  background: rgba(28, 29, 34, 0.96); border: 1px solid #e95420; box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5); }
+#vncd_approvals h4 { margin: 0 0 6px; font-size: 13px; color: #ffb08f; font-weight: 600; }
+#vncd_approvals pre { margin: 6px 0; padding: 6px 8px; max-height: 140px; overflow: auto; white-space: pre-wrap;
+  word-break: break-all; background: rgba(255, 255, 255, 0.06); border-radius: 6px; font: 12px ui-monospace, monospace; }
+#vncd_approvals .vncd_apr_meta { color: #a9a9b3; font-size: 12px; }
+#vncd_approvals .vncd_apr_note { color: #a9a9b3; font-size: 12px; font-style: italic; }
+#vncd_approvals .vncd_apr_btns { display: flex; gap: 8px; justify-content: flex-end; margin-top: 8px; }
+#vncd_approvals button { appearance: none; font: inherit; padding: 5px 14px; border-radius: 7px; cursor: pointer;
+  border: 1px solid rgba(255, 255, 255, 0.2); background: transparent; color: inherit; }
+#vncd_approvals button.vncd_apr_yes { background: #e95420; border-color: #e95420; color: #fff; }
+.vncd_apr_target { position: absolute; width: 36px; height: 36px; margin: -18px 0 0 -18px; border-radius: 50%;
+  border: 3px dashed #e95420; box-sizing: border-box; pointer-events: none; animation: vncd_apr_spin 3s linear infinite; }
+@keyframes vncd_apr_spin { to { transform: rotate(360deg); } }
+`;
 const style = document.createElement('style');
-style.textContent = css;
+style.textContent = css + approvalCss;
 document.head.appendChild(style);
 
 const wrap = document.createElement('div');
@@ -715,7 +733,74 @@ function syncAgent() {
 
 let stateSeen = false;
 
+// Calls waiting for the person's approval: a card each, and the points
+// they aim at marked on the desktop.
+const approvalBox = document.createElement('div');
+approvalBox.id = 'vncd_approvals';
+approvalBox.setAttribute('role', 'alert');
+document.body.appendChild(approvalBox);
+let approvals = [];
+
+function approvalWhat(a) {
+  const g = a.arguments || {};
+  if (a.tool === 'exec') return g.command || '';
+  if (a.tool === 'write_file') return `${g.path || ''}\n${String(g.content || '').slice(0, 400)}`;
+  if (a.tool === 'clipboard_set') return g.text || '';
+  if (a.tool === 'type') return g.text || '';
+  if (a.tool === 'key') return g.keys || '';
+  return JSON.stringify(g, null, 1);
+}
+
+function renderApprovals() {
+  const ids = approvals.map((a) => a.id).join();
+  if (approvalBox.dataset.ids !== ids) {
+    approvalBox.dataset.ids = ids;
+    approvalBox.innerHTML = approvals.map((a) => `<div class="vncd_apr" data-id="${esc(a.id)}">
+      <h4>${esc(_('The agent asks to'))} ${esc(a.tool)}${a.targets.length ? ' · ' + esc(a.targets.map((t) => t.join(',')).join(' → ')) : ''}</h4>
+      <pre>${esc(approvalWhat(a))}</pre>
+      ${a.note ? `<div class="vncd_apr_note">${esc(_("Agent's note"))}: ${esc(a.note)}</div>` : ''}
+      <div class="vncd_apr_meta">${esc(a.reason)}${a.agent ? ' · ' + esc(a.agent) : ''} · ${esc(a.id)}</div>
+      <div class="vncd_apr_btns">
+        <button data-decide="deny">${esc(_('Deny'))}</button>
+        <button class="vncd_apr_yes" data-decide="approve">${esc(_('Approve once'))}</button>
+      </div></div>`).join('');
+  }
+  layer.querySelectorAll('.vncd_apr_target').forEach((e) => e.remove());
+  if (!connected()) return;
+  for (const a of approvals) {
+    for (const [x, y] of a.targets) {
+      const p = toPage(x, y);
+      if (!p) continue;
+      const m = document.createElement('div');
+      m.className = 'vncd_apr_target';
+      m.style.left = p.x + 'px';
+      m.style.top = p.y + 'px';
+      layer.appendChild(m);
+    }
+  }
+}
+
+approvalBox.addEventListener('click', async (e) => {
+  const b = e.target.closest('[data-decide]');
+  if (!b) return;
+  const card = b.closest('[data-id]');
+  card.querySelectorAll('button').forEach((x) => { x.disabled = true; });
+  try {
+    await fetch(apiUrl(`approvals/${encodeURIComponent(card.dataset.id)}/decision`), {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ approve: b.dataset.decide === 'approve' }),
+    });
+  } catch (err) {
+    card.querySelectorAll('button').forEach((x) => { x.disabled = false; });
+  }
+});
+window.addEventListener('resize', renderApprovals);
+
 function onState(d) {
+  approvals = d.approvals || [];
+  renderApprovals();
   if (d.config.webPassword) wrap.querySelector('[data-row=logout]').hidden = false;
   if (d.config.webPassword && d.config.agentApi !== false) wrap.querySelector('[data-row=tokens]').hidden = false;
   agent.controlled = d.config.mode === 'agent';

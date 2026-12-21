@@ -167,6 +167,11 @@ fn aims(a: &Action) -> bool {
     !matches!(a, Action::Wait { .. })
 }
 
+/// The screen points an action aims at, as pairs.
+pub fn points(a: &Action) -> Vec<[i64; 2]> {
+    targets(a).into_iter().map(|(x, y)| [x, y]).collect()
+}
+
 /// The screen points an action aims at.
 fn targets(a: &Action) -> Vec<(i64, i64)> {
     match a {

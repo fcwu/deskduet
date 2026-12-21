@@ -113,6 +113,8 @@ fn is_agent_path(p: &str) -> bool {
             | "/api/wait"
             | "/api/mcp"
     ) || is_browser_path(p)
+        || p.strip_prefix("/api/approvals/")
+            .is_some_and(|id| !id.is_empty() && !id.contains('/'))
 }
 
 async fn require_access(State(access): State<Access>, mut req: Request, next: Next) -> Response {
@@ -390,6 +392,7 @@ fn app_with(
         .route("/api/screenshot", get(api_screenshot))
         .route("/api/input", post(api_input))
         .route("/api/journal", get(api_journal))
+        .route("/api/approvals/{id}", get(api_approval))
         .route("/api/windows", get(api_windows))
         .route("/api/wait", post(api_wait))
         .route("/api/mcp", post(api_mcp).get(mcp_get))
@@ -403,6 +406,7 @@ fn app_with(
     let type_route = Router::new()
         .route("/api/tokens", get(api_tokens).post(api_tokens_post))
         .route("/api/tokens/{id}", axum::routing::delete(api_token_delete))
+        .route("/api/approvals/{id}/decision", post(api_approval_decide))
         .route("/api/type", post(api_type))
         .route("/api/control", get(api_control).put(api_control_put))
         .route_layer(middleware::from_fn(type_guard));
@@ -901,7 +905,11 @@ async fn api_input(
                 .into_response();
         }
     };
-    let res = input_run(&ctx, req).await;
+    let gated = input_gate(&ctx, &what, &req, grant.label()).await;
+    let res = match gated {
+        Some(r) => r,
+        None => input_run(&ctx, req).await,
+    };
     let status = res.status();
     let bytes = axum::body::to_bytes(res.into_body(), 1 << 20)
         .await
@@ -918,6 +926,150 @@ async fn api_input(
         .journal
         .finish(&id, ended, &summary, &v, record::now_ms());
     (status, Json(v)).into_response()
+}
+
+/// `None` lets input run; otherwise the answer that stops it: the
+/// approval is wrong, or `APPROVAL_REQUIRED` names one of its actions.
+async fn input_gate(
+    ctx: &Ctx,
+    what: &serde_json::Value,
+    req: &InputRequest,
+    agent: Option<&str>,
+) -> Option<Response> {
+    let refuse = |status: StatusCode, error: &str, msg: String, extra: serde_json::Value| {
+        let mut v = json!({"code": status.as_u16(), "errorMessage": msg, "error": error});
+        if let (Some(o), Some(e)) = (v.as_object_mut(), extra.as_object()) {
+            o.extend(e.clone());
+        }
+        Some((status, Json(v)).into_response())
+    };
+    // The approval binds the actions; the observation is vncd's own.
+    let actions = json!({"actions": what["actions"]});
+    let md5 = crate::journal::fingerprint("input", &actions);
+    if let Some(id) = &req.approval_id {
+        let used = ctx
+            .state
+            .approvals
+            .consume(id, "input", &md5, record::now_ms());
+        ctx.state.notify();
+        let a = match used {
+            Ok(a) => a,
+            Err(r) => {
+                return refuse(StatusCode::CONFLICT, "approval", r.message(id), json!({}));
+            }
+        };
+        if let Some(obs) = &a.observation_id
+            && let Err(s) = ctx.state.check_approved(obs, &req.actions).await
+        {
+            let msg = format!(
+                "The screen changed since the person approved {id}: {}. Take a screenshot and ask again.",
+                s.reason
+            );
+            return refuse(StatusCode::CONFLICT, "approval", msg, json!({}));
+        }
+        return None;
+    }
+    let policy = &ctx.state.cfg.approval_required;
+    let named = what["actions"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|a| a["type"].as_str())
+        .find(|t| policy.contains(*t))?
+        .to_string();
+    let observation_id = ctx.state.observe_now().await;
+    let targets = req
+        .actions
+        .iter()
+        .flat_map(crate::observe::points)
+        .collect();
+    let asked = ctx.state.approvals.request(
+        crate::approvals::Ask {
+            tool: "input".into(),
+            arguments: actions,
+            args_md5: md5,
+            targets,
+            observation_id,
+            reason: format!("APPROVAL_REQUIRED names {named}"),
+            note: req.note.clone(),
+            agent: agent.map(String::from),
+        },
+        record::now_ms(),
+    );
+    ctx.state.notify();
+    match asked {
+        Ok(a) => refuse(
+            StatusCode::ACCEPTED,
+            "approval_required",
+            format!(
+                "Waiting for the person to approve {}. GET /api/approvals/{}?wait_ms=60000, then send the same actions with approval_id {}.",
+                a.id, a.id, a.id
+            ),
+            json!({"approvalId": a.id, "expiresMs": a.expires_ms}),
+        ),
+        Err(e) => refuse(StatusCode::TOO_MANY_REQUESTS, "approval", e, json!({})),
+    }
+}
+
+#[derive(Deserialize)]
+struct ApprovalWait {
+    wait_ms: Option<u64>,
+}
+
+/// `GET /api/approvals/{id}?wait_ms=60000`: an approval, once it is
+/// decided or the wait ends.
+async fn api_approval(
+    State(ctx): State<Ctx>,
+    axum::extract::Path(id): axum::extract::Path<String>,
+    Query(q): Query<ApprovalWait>,
+) -> Response {
+    let wait = Duration::from_millis(q.wait_ms.unwrap_or(0).min(600_000));
+    match ctx.state.approvals.wait(&id, wait).await {
+        Some(a) => Json(json!({"code": 200, "data": a})).into_response(),
+        None => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Decision {
+    approve: bool,
+}
+
+/// `POST /api/approvals/{id}/decision` `{"approve": true}`: the person's
+/// answer. Agent tokens cannot answer.
+async fn api_approval_decide(
+    State(ctx): State<Ctx>,
+    GrantOf(grant): GrantOf,
+    axum::extract::Path(id): axum::extract::Path<String>,
+    body: axum::body::Bytes,
+) -> Response {
+    if grant != Grant::Person {
+        let status = StatusCode::FORBIDDEN;
+        return (
+            status,
+            Json(json!({"code": status.as_u16(), "errorMessage": "an agent token cannot approve"})),
+        )
+            .into_response();
+    }
+    let d: Decision = match serde_json::from_slice(&body) {
+        Ok(d) => d,
+        Err(e) => return api_error(StatusCode::BAD_REQUEST, &e.into()),
+    };
+    let r = ctx.state.approvals.decide(&id, d.approve, record::now_ms());
+    ctx.state.notify();
+    match r {
+        Ok(a) => {
+            info!(
+                "approval {id} ({} {}) {}",
+                a.tool,
+                a.arguments,
+                if d.approve { "approved" } else { "denied" }
+            );
+            Json(json!({"code": 200, "data": a})).into_response()
+        }
+        Err(e) => api_error(StatusCode::CONFLICT, &anyhow::anyhow!(e)),
+    }
 }
 
 /// Only the person manages agent tokens, and only behind a web password:
@@ -3113,6 +3265,204 @@ mod tests {
         );
     }
 
+    async fn decide(
+        svc: &axum::routing::RouterIntoService<Body>,
+        id: &str,
+        approve: bool,
+    ) -> StatusCode {
+        let body = json!({"approve": approve}).to_string();
+        send(
+            svc,
+            "POST",
+            &format!("/api/approvals/{id}/decision"),
+            &[JSON],
+            &body,
+        )
+        .await
+        .0
+    }
+
+    #[tokio::test]
+    async fn an_approval_runs_exactly_its_call_once() {
+        let (svc, agent, d) = agent_setup(&[
+            ("AGENT_API", "true"),
+            ("MODE", "agent"),
+            ("APPROVAL_REQUIRED", "exec,click"),
+        ]);
+        let home = d.path().to_string_lossy().to_string();
+        let a_path = format!("{home}/a.txt");
+        let b_path = format!("{home}/b.txt");
+        let touch = |p: &str| format!("echo gone > {p}");
+        // The call waits for the person: nothing written.
+        let r = mcp_call(&svc, "exec", json!({"command": touch(&a_path)})).await;
+        assert_eq!(r["isError"], true, "{r}");
+        let id = r["structuredContent"]["approval_id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert!(!std::path::Path::new(&a_path).exists());
+        // The page sees it.
+        let (_, _, b) = send(&svc, "GET", "/api/state", &[], "").await;
+        let pending = &as_json(&b)["data"]["approvals"];
+        assert_eq!(pending[0]["id"], id.as_str());
+        assert_eq!(pending[0]["arguments"]["command"], touch(&a_path));
+        assert_eq!(decide(&svc, &id, true).await, StatusCode::OK);
+        // Approved for a.txt, used for b.txt: refused.
+        let r = mcp_call(
+            &svc,
+            "exec",
+            json!({"command": touch(&b_path), "approval_id": id}),
+        )
+        .await;
+        assert_eq!(r["isError"], true);
+        assert!(
+            r["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .contains("another call"),
+            "{r}"
+        );
+        assert!(!std::path::Path::new(&b_path).exists());
+        // The approved call runs once.
+        let r = mcp_call(&svc, "exec", json!({"command": touch(&a_path), "approval_id": id, "note": "the agent may say anything here"})).await;
+        assert_ne!(r["isError"], true, "{r}");
+        assert_eq!(std::fs::read_to_string(&a_path).unwrap(), "gone\n");
+        let r = mcp_call(
+            &svc,
+            "exec",
+            json!({"command": touch(&a_path), "approval_id": id}),
+        )
+        .await;
+        assert!(
+            r["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .contains("already used"),
+            "{r}"
+        );
+
+        // Denied: the call never runs.
+        let r = mcp_call(
+            &svc,
+            "request_approval",
+            json!({"tool": "write_file", "arguments": {"path": "x", "content": ""}}),
+        )
+        .await;
+        let id2 = r["structuredContent"]["approval_id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert_eq!(decide(&svc, &id2, false).await, StatusCode::OK);
+        let w = mcp_call(
+            &svc,
+            "wait_approval",
+            json!({"approval_id": id2, "timeout_ms": 10}),
+        )
+        .await;
+        assert_eq!(w["structuredContent"]["status"], "denied");
+        let r = mcp_call(
+            &svc,
+            "write_file",
+            json!({"path": "x", "content": "", "approval_id": id2}),
+        )
+        .await;
+        assert!(
+            r["content"][0]["text"].as_str().unwrap().contains("denied"),
+            "{r}"
+        );
+        // A decision twice is refused.
+        assert_eq!(decide(&svc, &id2, true).await, StatusCode::CONFLICT);
+
+        // A click approved on one screen does not run on another.
+        let click = json!({"x": 500, "y": 350});
+        let r = mcp_call(&svc, "click", click.clone()).await;
+        let id3 = r["structuredContent"]["approval_id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert_eq!(decide(&svc, &id3, true).await, StatusCode::OK);
+        agent
+            .dialog
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        let mut again = click.clone();
+        again["approval_id"] = json!(id3);
+        let r = mcp_call(&svc, "click", again).await;
+        assert!(
+            r["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .contains("screen changed"),
+            "{r}"
+        );
+        assert!(agent.steps.lock().unwrap().is_empty());
+        // Asked again on the new screen, it runs.
+        let r = mcp_call(&svc, "click", click.clone()).await;
+        let id4 = r["structuredContent"]["approval_id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        decide(&svc, &id4, true).await;
+        let mut again = click;
+        again["approval_id"] = json!(id4);
+        let r = mcp_call(&svc, "click", again).await;
+        assert_ne!(r["isError"], true, "{r}");
+        // Calls the policy does not name run without asking.
+        let r = mcp_call(&svc, "key", json!({"keys": "Escape"})).await;
+        assert_ne!(r["isError"], true, "{r}");
+    }
+
+    #[tokio::test]
+    async fn approvals_over_http_and_tokens() {
+        let (svc, agent, _d) = agent_setup(&[
+            ("AGENT_API", "true"),
+            ("MODE", "agent"),
+            ("WEB_PASSWORD", "pw"),
+            ("APPROVAL_REQUIRED", "key"),
+        ]);
+        let pw = ("authorization", "Bearer pw");
+        let body =
+            json!({"label": "actor", "scopes": ["desktop:observe", "desktop:act"]}).to_string();
+        let (_, _, b) = send(&svc, "POST", "/api/tokens", &[JSON, pw], &body).await;
+        let bearer = format!("Bearer {}", as_json(&b)["data"]["token"].as_str().unwrap());
+        let tok = ("authorization", bearer.as_str());
+        let input = r#"{"actions":[{"type":"key","keys":"Delete"}]}"#;
+        let (status, _, b) = send(&svc, "POST", "/api/input", &[JSON, tok], input).await;
+        assert_eq!(
+            status,
+            StatusCode::ACCEPTED,
+            "{}",
+            String::from_utf8_lossy(&b)
+        );
+        let id = as_json(&b)["approvalId"].as_str().unwrap().to_string();
+        assert_eq!(agent.steps.lock().unwrap().len(), 0);
+        // The agent cannot approve its own call.
+        let decision = json!({"approve": true}).to_string();
+        let path = format!("/api/approvals/{id}/decision");
+        assert_eq!(
+            send(&svc, "POST", &path, &[JSON, tok], &decision).await.0,
+            StatusCode::FORBIDDEN
+        );
+        let (_, _, b) = send(
+            &svc,
+            "GET",
+            &format!("/api/approvals/{id}?wait_ms=10"),
+            &[tok],
+            "",
+        )
+        .await;
+        assert_eq!(as_json(&b)["data"]["status"], "pending");
+        assert_eq!(as_json(&b)["data"]["agent"], "actor");
+        assert_eq!(
+            send(&svc, "POST", &path, &[JSON, pw], &decision).await.0,
+            StatusCode::OK
+        );
+        let with =
+            format!(r#"{{"actions":[{{"type":"key","keys":"Delete"}}],"approval_id":"{id}"}}"#);
+        let (status, _, b) = send(&svc, "POST", "/api/input", &[JSON, tok], &with).await;
+        assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&b));
+        assert!(!agent.steps.lock().unwrap().is_empty());
+    }
+
     #[tokio::test]
     async fn refused_input_may_be_retried_with_its_key() {
         let (svc, _a, _d) = agent_setup(&[("AGENT_API", "true"), ("MODE", "agent")]);
@@ -3761,6 +4111,8 @@ mod tests {
                 "clipboard_get",
                 "clipboard_set",
                 "actions",
+                "request_approval",
+                "wait_approval",
                 "resolve_action"
             ]
         );

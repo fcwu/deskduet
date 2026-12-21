@@ -111,6 +111,7 @@ docker run -d -p 6080:80 \
 | `MODE` | `person` | `agent` for a desktop an AI agent drives while you watch: take over and hand back, a top bar, agent input recorded; see [A desktop for a person or for an agent](#a-desktop-for-a-person-or-for-an-agent) |
 | `AGENT_API` | `true` | `false` turns off the screenshot, input, MCP and browser endpoints for AI agents; see [Agent API and MCP](#agent-api-and-mcp) |
 | `OBSERVATION_CHECK` | `implicit` with `MODE=agent`, else `off` | Refuse input aimed at a screen that changed since the agent's screenshot: `implicit`, `strict` (also refuse input before any screenshot) or `off`; see [Input aimed at an old screen](#input-aimed-at-an-old-screen) |
+| `APPROVAL_REQUIRED` | Tools whose every agent call waits for the person's approval: any of `click`, `move`, `drag`, `scroll`, `key`, `type`, `exec`, `write_file`, `clipboard_set`, separated by commas. Default none |
 | `VNCD_STATE_DIR` | `/var/lib/deskduet` | Where vncd keeps the action journal; see [Retries and cut-off actions](#retries-and-cut-off-actions) |
 | `TAKE_OVER_STRICT` | `true` | With `MODE=agent`, a take over also refuses the Browser API, closes its open connections and kills a running `exec` command; `false` leaves them alone; see [What a take over stops](#what-a-take-over-stops) |
 | `TOP_BAR` | `control,recording,activity` with `MODE=agent` | Show the top bar instead of the dock on every page, e.g. `activity,logout`, `all` or `none`; see [Top bar](#top-bar) |
@@ -295,6 +296,16 @@ Every action that changes the desktop, an MCP `click`, `move`, `drag`, `scroll`,
 - `GET /api/journal?state=uncertain&limit=20` lists the journal over HTTP.
 
 The journal keeps the 500 newest actions in `journal.jsonl` under `VNCD_STATE_DIR`. It holds tools, ids, states and summaries; typed text and file contents are kept only in the results of actions with a key, at most 16 KiB each.
+
+### Approving risky steps
+
+Set `APPROVAL_REQUIRED` to the tools whose every call should wait for you, such as `APPROVAL_REQUIRED=exec,write_file`. The agent can also ask before any other step with the MCP tool `request_approval`, for a click that pays or submits.
+
+- The call does not run. The page shows a card: what the agent wants to do, the points it aims at circled on the desktop, and its note, marked as the agent's words.
+- Approve once lets exactly that call run, one time, within 10 minutes. Other arguments are refused, and so is input after the screen changed where it aims: the agent has to look again and ask again.
+- The agent waits with `wait_approval`, then repeats the call with `approval_id`. Over HTTP, `POST /api/input` answers `202` with `approvalId`; wait on `GET /api/approvals/<id>?wait_ms=60000` and send the actions again with `approval_id`.
+
+An approval stops an agent from approving itself only when the agent uses an agent token. With the web password, or without one, an agent can answer its own card the way the page does.
 
 ### Agent tokens
 
