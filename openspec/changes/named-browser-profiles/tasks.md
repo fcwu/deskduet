@@ -8,7 +8,7 @@
 
 ## 2. Docs
 
-- [x] 2.1 README and README.zh-TW: setting, scope, signing in once
+- [x] 2.1 README and README.zh-TW: setting, scope, signing in once; `browser:profiles` in the scope tables and on `tokens.html`
 
 ## 3. Check
 
