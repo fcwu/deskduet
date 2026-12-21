@@ -290,7 +290,21 @@ agent 操作時，頁面會畫出帶「Agent」標籤的游標，點擊處有漣
 
 <img src="screenshots/agent-taken-over.jpg" width=700 alt="在桌面上點一下之後，頂端列顯示 You are in control 和 Hand back"/>
 
-`GET /api/control` 回 `{"by": "agent"}` 或 `{"by": "person"}`，`/api/state` 以 `control` 回報。頁面用 `PUT /api/control` 送 `{"by": "person"}` 接手、送 `{"by": "agent"}` 交還，跟其他 API 一樣受網頁密碼保護。沒有對應的 MCP 工具，agent 沒辦法自己把控制權拿回去。接手不會停住 Browser API。
+`GET /api/control` 回 `{"by": "agent"}` 或 `{"by": "person"}`，`/api/state` 以 `control` 回報。頁面用 `PUT /api/control` 送 `{"by": "person"}` 接手、送 `{"by": "agent"}` 交還，跟其他 API 一樣受網頁密碼保護。沒有對應的 MCP 工具，agent 沒辦法自己把控制權拿回去。
+
+#### 接手會停住什麼
+
+agent 改變桌面的途徑不只一條，接手會全部停住：
+
+| 途徑 | 你控制桌面期間 |
+|---|---|
+| `/api/input`、`/api/type`、MCP `click`、`move`、`drag`、`scroll`、`key`、`type` | 回 `423` |
+| MCP `exec` | 拒絕；接手當下還在執行的指令連同 process group 一起結束 |
+| MCP `write_file`、`clipboard_set` | 拒絕 |
+| Browser API（`/api/browser`、`/json`、`/devtools`） | 回 `423`；已開的 CDP 連線會被關掉，Playwright 等 CDP client 要等你交還後重連 |
+| 截圖、`wait`、視窗清單、`read_file`、`clipboard_get` | 照常可用 |
+
+指令用 `setsid` 或 `nohup` 啟動的程式會離開該指令的 process group，不會被結束；需要撐過接手的長時間工作可以這樣啟動。
 
 ### 頂端列
 

@@ -296,7 +296,21 @@ With `MODE=agent`, either the agent or you control the desktop. It starts with t
 
 <img src="screenshots/agent-taken-over.jpg" width=700 alt="After a click on the desktop the bar shows You are in control and Hand back"/>
 
-`GET /api/control` answers `{"by": "agent"}` or `{"by": "person"}`, and `/api/state` reports it as `control`. The page takes over with `PUT /api/control` and `{"by": "person"}` and hands back with `{"by": "agent"}`, behind the web password like the rest of the API. There is no MCP tool for it, so an agent cannot take control back by itself. The Browser API is not stopped by a take over.
+`GET /api/control` answers `{"by": "agent"}` or `{"by": "person"}`, and `/api/state` reports it as `control`. The page takes over with `PUT /api/control` and `{"by": "person"}` and hands back with `{"by": "agent"}`, behind the web password like the rest of the API. There is no MCP tool for it, so an agent cannot take control back by itself.
+
+#### What a take over stops
+
+An agent can change the desktop in more than one way. A take over stops all of them:
+
+| Way | While you are in control |
+|---|---|
+| `/api/input`, `/api/type`, MCP `click`, `move`, `drag`, `scroll`, `key`, `type` | refused with `423` |
+| MCP `exec` | refused; a command still running when you take over is killed with its process group |
+| MCP `write_file`, `clipboard_set` | refused |
+| Browser API (`/api/browser`, `/json`, `/devtools`) | refused with `423`; open CDP connections are closed, so Playwright and other CDP clients have to reconnect after you hand back |
+| Screenshots, `wait`, the window list, `read_file`, `clipboard_get` | keep working |
+
+A program that a command started with `setsid` or `nohup` leaves the command's process group and is not killed, so long jobs that should outlive a take over can be started that way.
 
 ### Top bar
 

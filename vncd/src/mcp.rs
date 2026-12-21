@@ -286,7 +286,12 @@ struct ExecArgs {
     timeout_ms: Option<u64>,
 }
 
-async fn exec_tool(cfg: &Config, args: Value) -> Value {
+/// `stop` reads `true` once the person took over and the command must end.
+async fn exec_tool(
+    cfg: &Config,
+    args: Value,
+    stop: Option<tokio::sync::watch::Receiver<bool>>,
+) -> Value {
     let a: ExecArgs = match parse(args) {
         Ok(a) => a,
         Err(e) => return e,
@@ -304,9 +309,10 @@ async fn exec_tool(cfg: &Config, args: Value) -> Value {
         }
     };
     let spec = exec::command_spec(cfg, &a.command);
-    match exec::run(&spec, timeout).await {
+    match exec::run(&spec, timeout, stop).await {
         Ok(o) => {
             let mut summary = match (o.timed_out, o.exit_code) {
+                _ if o.taken_over => format!("{TAKEN_OVER}: the command was killed"),
                 (true, _) => format!("timed out after {} ms, killed", timeout.as_millis()),
                 (false, Some(c)) => format!("exit code {c}"),
                 (false, None) => "exit code unknown".into(),
@@ -328,7 +334,7 @@ async fn exec_tool(cfg: &Config, args: Value) -> Value {
             }
             let mut r = text(summary);
             r["structuredContent"] = json!(o);
-            if o.timed_out {
+            if o.timed_out || o.taken_over {
                 r["isError"] = json!(true);
             }
             r
@@ -468,7 +474,7 @@ async fn call(state: Arc<AppState>, name: &str, args: Value) -> Option<Value> {
         gate.did(words);
     }
     match name {
-        "exec" => Some(exec_tool(&state.cfg, args).await),
+        "exec" => Some(exec_tool(&state.cfg, args, state.take_over_watch()).await),
         "read_file" | "write_file" => {
             let home = match Home::for_desktop(&state.cfg) {
                 Ok(h) => h,
@@ -622,7 +628,7 @@ mod tests {
         crate::procs::start_reaper().unwrap();
         let dir = tempfile::tempdir().unwrap();
         let cfg = cfg_with_home(dir.path());
-        let r = exec_tool(&cfg, json!({"command": "pwd; echo e >&2; exit 2"})).await;
+        let r = exec_tool(&cfg, json!({"command": "pwd; echo e >&2; exit 2"}), None).await;
         let real = dir.path().canonicalize().unwrap();
         assert_eq!(r["structuredContent"]["exit_code"], 2);
         assert_eq!(
@@ -633,7 +639,12 @@ mod tests {
         assert!(r.get("isError").is_none());
         assert!(text_of(&r).starts_with("exit code 2\n--- stdout ---\n"));
 
-        let r = exec_tool(&cfg, json!({"command": "sleep 10", "timeout_ms": 200})).await;
+        let r = exec_tool(
+            &cfg,
+            json!({"command": "sleep 10", "timeout_ms": 200}),
+            None,
+        )
+        .await;
         assert_eq!(r["isError"], true);
         assert_eq!(r["structuredContent"]["timed_out"], true);
         assert!(text_of(&r).starts_with("timed out after 200 ms"));
@@ -644,8 +655,18 @@ mod tests {
             json!({}),
             json!({"command": "true", "shell": "bash"}),
         ] {
-            assert_eq!(exec_tool(&cfg, bad.clone()).await["isError"], true, "{bad}");
+            assert_eq!(
+                exec_tool(&cfg, bad.clone(), None).await["isError"],
+                true,
+                "{bad}"
+            );
         }
+
+        let (_tx, taken) = tokio::sync::watch::channel(true);
+        let r = exec_tool(&cfg, json!({"command": "echo hi; sleep 10"}), Some(taken)).await;
+        assert_eq!(r["isError"], true);
+        assert_eq!(r["structuredContent"]["taken_over"], true);
+        assert!(text_of(&r).starts_with("Taken over by the user"), "{r}");
     }
 
     #[tokio::test]

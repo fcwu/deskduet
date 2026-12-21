@@ -392,6 +392,12 @@ impl AppState {
 
     /// Take over (`person`) or hand back (`agent`). False in `MODE=person`,
     /// which has no control state.
+    /// What a take over stops follows this: `true` while the person has
+    /// taken over. `None` in `MODE=person`, which has no take over.
+    pub fn take_over_watch(&self) -> Option<tokio::sync::watch::Receiver<bool>> {
+        self.control.as_ref().map(Control::watch)
+    }
+
     pub fn set_control(&self, by: By) -> bool {
         let Some(c) = &self.control else {
             return false;

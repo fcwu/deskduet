@@ -14,6 +14,7 @@ use nix::unistd::Uid;
 use serde::Serialize;
 use tokio::io::AsyncReadExt;
 use tokio::net::unix::pipe;
+use tokio::sync::watch;
 
 use crate::config::Config;
 use crate::procs;
@@ -36,6 +37,8 @@ pub struct Output {
     /// the shell could not be reaped after the kill.
     pub exit_code: Option<i32>,
     pub timed_out: bool,
+    /// The person took over and the command was killed.
+    pub taken_over: bool,
     pub stdout: String,
     pub stdout_truncated: bool,
     pub stderr: String,
@@ -142,8 +145,13 @@ fn env_var(environ: &[u8], key: &str) -> Option<String> {
 }
 
 /// Run `spec` until it exits or `timeout` passes, then kill its process
-/// group.
-pub async fn run(spec: &ProgramSpec, timeout: Duration) -> Result<Output> {
+/// group. With `stop`, the group is also killed as soon as it reads `true`:
+/// the person took over.
+pub async fn run(
+    spec: &ProgramSpec,
+    timeout: Duration,
+    stop: Option<watch::Receiver<bool>>,
+) -> Result<Output> {
     let (mut cmd, ident) = build_command(spec)?;
     cmd.stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped());
@@ -156,12 +164,26 @@ pub async fn run(spec: &ProgramSpec, timeout: Duration) -> Result<Output> {
         drain(pipe::Receiver::from_owned_fd(stdout.into())?, out.clone()),
         drain(pipe::Receiver::from_owned_fd(stderr.into())?, err.clone()),
     ];
-    let (exit_code, timed_out) = match tokio::time::timeout(timeout, &mut sp.exit).await {
-        Ok(code) => (code.ok(), false),
-        Err(_) => {
+    let stopped = async move {
+        if let Some(mut rx) = stop
+            && rx.wait_for(|taken| *taken).await.is_ok()
+        {
+            return;
+        }
+        std::future::pending::<()>().await
+    };
+    // `Some(code)` when the shell exited by itself; `None` when it was
+    // killed, then `true` for a take over.
+    let (exited, taken_over) = tokio::select! {
+        r = tokio::time::timeout(timeout, &mut sp.exit) => (r.ok().map(|c| c.ok()), false),
+        () = stopped => (None, true),
+    };
+    let (exit_code, timed_out) = match exited {
+        Some(code) => (code, false),
+        None => {
             procs::signal_group(sp.pid, Signal::SIGKILL);
             let code = tokio::time::timeout(KILL_GRACE, &mut sp.exit).await;
-            (code.ok().and_then(Result::ok), true)
+            (code.ok().and_then(Result::ok), !taken_over)
         }
     };
     let _ = tokio::time::timeout(LINGER, async {
@@ -174,6 +196,7 @@ pub async fn run(spec: &ProgramSpec, timeout: Duration) -> Result<Output> {
     Ok(Output {
         exit_code,
         timed_out,
+        taken_over,
         stdout: out.text(),
         stdout_truncated: out.truncated,
         stderr: err.text(),
@@ -198,7 +221,7 @@ mod tests {
         let mut spec = programs::agent_command(&root_cfg(), command);
         // Not every test host has /root.
         spec.directory = Some(std::env::temp_dir());
-        run(&spec, timeout).await.unwrap()
+        run(&spec, timeout, None).await.unwrap()
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -265,6 +288,50 @@ mod tests {
         if let Ok(left) = left {
             assert!(left.stdout.is_empty(), "background process survived");
         }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn take_over_kills_the_group() {
+        procs::become_subreaper();
+        procs::start_reaper().unwrap();
+        let marker = "sleep 4318";
+        let mut spec =
+            programs::agent_command(&root_cfg(), &format!("echo started; {marker} & sleep 100"));
+        spec.directory = Some(std::env::temp_dir());
+        let (tx, rx) = watch::channel(false);
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            tx.send_replace(true);
+            // Keep the sender until the command is gone.
+            tokio::time::sleep(Duration::from_secs(5)).await;
+        });
+        let start = Instant::now();
+        let o = run(&spec, DEFAULT_TIMEOUT, Some(rx)).await.unwrap();
+        assert!(start.elapsed() < Duration::from_secs(4));
+        assert!(o.taken_over);
+        assert!(!o.timed_out);
+        assert_eq!(o.exit_code, Some(128 + Signal::SIGKILL as i32));
+        assert_eq!(o.stdout, "started\n");
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        if let Ok(left) = std::process::Command::new("pgrep")
+            .args(["-f", marker])
+            .output()
+        {
+            assert!(left.stdout.is_empty(), "background process survived");
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn already_taken_over_runs_nothing_long() {
+        let (_tx, rx) = watch::channel(true);
+        procs::become_subreaper();
+        procs::start_reaper().unwrap();
+        let mut spec = programs::agent_command(&root_cfg(), "sleep 100");
+        spec.directory = Some(std::env::temp_dir());
+        let start = Instant::now();
+        let o = run(&spec, DEFAULT_TIMEOUT, Some(rx)).await.unwrap();
+        assert!(o.taken_over);
+        assert!(start.elapsed() < Duration::from_secs(3));
     }
 
     #[tokio::test(flavor = "multi_thread")]

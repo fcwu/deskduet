@@ -6,10 +6,9 @@
 //! soon as the person clicks, scrolls or types on the desktop; only the
 //! page's "Hand back" gives control back. There is no MCP tool for either.
 
-use std::sync::atomic::{AtomicBool, Ordering};
-
 use anyhow::{Result, bail};
 use serde::{Deserialize, Serialize};
+use tokio::sync::watch;
 
 /// `MODE`: what the desktop is for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -69,10 +68,18 @@ impl By {
     }
 }
 
-/// Who controls the desktop; `agent` at start.
-#[derive(Default)]
+/// Who controls the desktop; `agent` at start. Watchers see `true` while
+/// the person has taken over.
 pub struct Control {
-    person: AtomicBool,
+    person: watch::Sender<bool>,
+}
+
+impl Default for Control {
+    fn default() -> Self {
+        Self {
+            person: watch::Sender::new(false),
+        }
+    }
 }
 
 impl Control {
@@ -86,13 +93,19 @@ impl Control {
 
     /// The person took over: agent input is refused.
     pub fn taken_over(&self) -> bool {
-        self.person.load(Ordering::SeqCst)
+        *self.person.borrow()
+    }
+
+    /// Follow the take over: `true` while the person has taken over.
+    pub fn watch(&self) -> watch::Receiver<bool> {
+        self.person.subscribe()
     }
 
     /// Set who controls the desktop; true when it changed.
     pub fn set(&self, by: By) -> bool {
         let person = by == By::Person;
-        self.person.swap(person, Ordering::SeqCst) != person
+        self.person
+            .send_if_modified(|p| std::mem::replace(p, person) != person)
     }
 }
 
@@ -133,6 +146,18 @@ mod tests {
         assert!(c.set(By::Agent));
         assert!(!c.set(By::Agent));
         assert_eq!(c.by(), By::Agent);
+    }
+
+    #[tokio::test]
+    async fn watchers_see_changes_only() {
+        let c = Control::default();
+        let mut w = c.watch();
+        assert!(!*w.borrow_and_update());
+        c.set(By::Agent);
+        assert!(!w.has_changed().unwrap(), "no change, no wake up");
+        c.set(By::Person);
+        assert!(w.has_changed().unwrap());
+        assert!(*w.borrow_and_update());
     }
 
     #[test]
