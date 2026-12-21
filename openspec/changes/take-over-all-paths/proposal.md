@@ -4,27 +4,22 @@ In `MODE=agent` a take over refuses desktop input and the MCP tools that change 
 
 ## What Changes
 
-- New setting `TAKE_OVER_STRICT`, on unless set false. It matters only in `MODE=agent`.
-- With it on, while the person has taken over:
+- In `MODE=agent`, while the person has taken over:
   - Browser API requests (`/api/browser`, `/json`, `/devtools`) are refused with 423, WebSocket upgrades too.
   - Browser API WebSockets that are open when the person takes over are closed.
   - A command that `exec` is running when the person takes over is killed with its process group, and the tool returns `Taken over by the user`.
-- With it off the Browser API and running commands behave as before; the top bar and the dock say that the Browser API keeps working while taken over.
-- `/api/state` reports the setting as `config.takeOverStrict`.
+- There is no setting to turn this off: a way to keep the Browser API or a command going through a take over is the way around it that a misled agent would use.
 - README lists every way an agent can change the desktop and what a take over stops.
 
 ## Capabilities
 
 ### Modified Capabilities
-- `web-gateway`: the control state also covers the Browser API and running `exec` commands; the web client tells the person when it does not.
+- `web-gateway`: the control state also covers the Browser API and running `exec` commands; with no setting to turn it off.
 
 ## Impact
 
-- `vncd/src/config.rs`: `TAKE_OVER_STRICT`.
 - `vncd/src/control.rs`: the control state can be watched.
 - `vncd/src/browser.rs`, `vncd/src/web.rs`: refuse and close Browser API connections.
 - `vncd/src/exec.rs`, `vncd/src/mcp.rs`: stop a running command.
-- `vncd/src/state.rs`: `config.takeOverStrict`.
-- `frontend/static/vncd-bar.js`, `frontend/static/vncd-dock.js`: the warning when the setting is off.
 - README, README.zh-TW.
 - Agents using Playwright MCP or agent-browser lose their CDP connection on a take over and must reconnect after the hand back. Programs that a command left running in the background with `setsid` or `nohup` are outside its process group and keep running.
