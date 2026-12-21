@@ -125,6 +125,20 @@ pub struct Journal {
     path: Option<PathBuf>,
 }
 
+/// Open a file only root can read: results may hold command output.
+/// `truncate` empties it, else writes go to its end.
+fn private_file(path: &Path, truncate: bool) -> std::io::Result<std::fs::File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let mut o = std::fs::OpenOptions::new();
+    o.create(true).mode(0o600);
+    if truncate {
+        o.write(true).truncate(true);
+    } else {
+        o.append(true);
+    }
+    o.open(path)
+}
+
 fn id_number(id: &str) -> u64 {
     id.strip_prefix(PREFIX)
         .and_then(|n| n.parse().ok())
@@ -170,7 +184,7 @@ impl Journal {
         let ok = std::fs::create_dir_all(dir).and_then(|()| {
             let mut tmp = path.clone();
             tmp.set_extension("tmp");
-            let mut f = std::fs::File::create(&tmp)?;
+            let mut f = private_file(&tmp, true)?;
             for r in &inner.records {
                 writeln!(f, "{}", serde_json::to_string(r).unwrap_or_default())?;
             }
@@ -197,14 +211,10 @@ impl Journal {
             Ok(l) => l,
             Err(_) => return,
         };
-        let done = std::fs::OpenOptions::new()
-            .append(true)
-            .create(true)
-            .open(path)
-            .and_then(|mut f| {
-                writeln!(f, "{line}")?;
-                if sync { f.sync_data() } else { Ok(()) }
-            });
+        let done = private_file(path, false).and_then(|mut f| {
+            writeln!(f, "{line}")?;
+            if sync { f.sync_data() } else { Ok(()) }
+        });
         if let Err(e) = done {
             warn!("action journal {}: {e}", path.display());
         }
@@ -416,6 +426,12 @@ mod tests {
     fn running_actions_are_uncertain_after_a_restart() {
         let dir = tempfile::tempdir().unwrap();
         let j = Journal::open(dir.path());
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(dir.path().join(FILE))
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o600);
         let Begin::Run(done) = run(&j, json!({"x": 1}), Some("a")) else {
             panic!()
         };
