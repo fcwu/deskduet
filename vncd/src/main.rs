@@ -22,6 +22,7 @@ mod programs;
 mod record;
 mod rfb;
 mod rfbclient;
+mod runs;
 mod settle;
 mod setup;
 mod snapshot;

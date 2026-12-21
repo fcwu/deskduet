@@ -255,6 +255,35 @@ impl Snapshots {
         id
     }
 
+    /// Refs of `snap` whose role is `role`, when given, and whose name is
+    /// `name`, ignoring case; names that contain it when none is equal.
+    pub fn matching(&self, snap: &str, role: Option<&str>, name: &str) -> Vec<(String, Ref)> {
+        let inner = self.0.lock().unwrap();
+        let Some(s) = inner.kept.iter().find(|s| s.id == snap) else {
+            return vec![];
+        };
+        let name = name.to_lowercase();
+        let of_role: Vec<(String, Ref)> = s
+            .refs
+            .iter()
+            .filter(|(_, r)| role.is_none_or(|w| r.role.eq_ignore_ascii_case(w)))
+            .map(|(k, r)| (k.clone(), r.clone()))
+            .collect();
+        let mut equal: Vec<_> = of_role
+            .iter()
+            .filter(|(_, r)| r.name.to_lowercase() == name)
+            .cloned()
+            .collect();
+        if equal.is_empty() {
+            equal = of_role
+                .into_iter()
+                .filter(|(_, r)| r.name.to_lowercase().contains(&name))
+                .collect();
+        }
+        equal.sort_by_key(|(k, _)| k[1..].parse::<u64>().unwrap_or(0));
+        equal
+    }
+
     /// The control changed hands: every ref is stale.
     pub fn invalidate(&self) {
         self.0.lock().unwrap().epoch += 1;
@@ -564,6 +593,38 @@ pub async fn take(snaps: &Snapshots, port: u16, page: Option<&str>) -> Result<Ta
         refs: n,
         truncated,
     })
+}
+
+/// Load `url` in tab `page` and wait until it has loaded, up to `wait`.
+pub async fn goto(port: u16, page: &str, url: &str, wait: Duration) -> Result<String> {
+    let mut c = Conn::open(port).await?;
+    let s = c.attach(page).await?;
+    let r = c
+        .call("Page.navigate", json!({"url": url}), Some(&s))
+        .await?;
+    if let Some(e) = r["errorText"].as_str() {
+        bail!("cannot load {url}: {e}");
+    }
+    let deadline = tokio::time::Instant::now() + wait;
+    loop {
+        let st = c
+            .call(
+                "Runtime.evaluate",
+                json!({"expression": "[document.readyState, location.href]", "returnByValue": true}),
+                Some(&s),
+            )
+            .await;
+        if let Ok(v) = st {
+            let v = &v["result"]["value"];
+            if v[0] == "complete" {
+                return Ok(v[1].as_str().unwrap_or(url).to_string());
+            }
+        }
+        if tokio::time::Instant::now() >= deadline {
+            bail!("{url} did not finish loading");
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
 }
 
 /// A ref checked against the page: its sessions and where it is.

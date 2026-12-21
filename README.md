@@ -483,6 +483,24 @@ snap_3 of tab 141E3D57… "Sign in" https://example.com/login
 
 On a page with nested and cross-site iframes, shadow roots, a portal and a virtualized list, a snapshot was about half the size of Playwright MCP's and took 9 ms against about 245 ms.
 
+### Browser runs and handing steps to you
+
+For routine flows the agent can send several steps at once with `browser_run`, finding elements by role and name instead of refs:
+
+```json
+{"run_id": "profile-1", "steps": [
+  {"goto": "https://example.com/profile"},
+  {"fill": {"role": "textbox", "name": "Display name", "text": "Ann"}},
+  {"click": {"role": "button", "name": "Save"}},
+  {"assert": {"text": "Saved"}}
+]}
+```
+
+- The run stops at a checkpoint, with the page as a snapshot, when an element is missing or more than one matches, when the page moves to a site the run did not name, or when an assertion fails.
+- A click on something that looks destructive, such as Delete, Pay, Buy or Place order, waits for your approval.
+- A sign-in page, a captcha or a `handoff` step is handed to you: a card says what the agent needs. Take over, do it, and hand back, or press Done; "I will not" tells the agent to stop. The agent waits with `browser_wait`.
+- Running the same steps again with the same `run_id` skips steps that already acted, so a resumed run does not save or submit twice.
+
 ### Browser API
 
 The Chromium on the desktop also speaks the [Chrome DevTools Protocol](https://chromedevtools.github.io/devtools-protocol/) (CDP), at `/api/browser` on the web port. Browser tools then work with page structure and element references instead of pixels, in the same window the person watches. Three ways to use it:

@@ -82,8 +82,8 @@ impl Scope {
             "click" | "move" | "drag" | "scroll" | "key" | "type" | "resolve_action" => {
                 Scope::DesktopAct
             }
-            "browser_snapshot" => Scope::BrowserObserve,
-            "browser_click_ref" | "browser_fill_ref" => Scope::BrowserAct,
+            "browser_snapshot" | "browser_wait" => Scope::BrowserObserve,
+            "browser_click_ref" | "browser_fill_ref" | "browser_run" => Scope::BrowserAct,
             "exec" => Scope::Exec,
             "read_file" => Scope::FileRead,
             "write_file" => Scope::FileWrite,

@@ -477,6 +477,24 @@ snap_3 of tab 141E3D57… "Sign in" https://example.com/login
 
 在一個有巢狀與跨站 iframe、shadow root、portal 和虛擬列表的頁面上，snapshot 的大小約是 Playwright MCP 的一半，耗時 9 ms，對方約 245 ms。
 
+### Browser run 與交給你處理的步驟
+
+例行流程可以用 `browser_run` 一次送出多個步驟，以 role 與名稱找元素，不需要 ref：
+
+```json
+{"run_id": "profile-1", "steps": [
+  {"goto": "https://example.com/profile"},
+  {"fill": {"role": "textbox", "name": "Display name", "text": "Ann"}},
+  {"click": {"role": "button", "name": "Save"}},
+  {"assert": {"text": "Saved"}}
+]}
+```
+
+- 找不到元素或有多個符合、頁面跳到 run 沒列出的網站、assert 不成立時，run 停在 checkpoint，並附上當下頁面的 snapshot。
+- 點擊看起來有破壞性的東西（例如 Delete、Pay、Buy、Place order）前，會等你核准。
+- 登入頁、captcha 或 `handoff` 步驟會交給你：卡片寫著 agent 需要你做什麼。接手、做完、交還，或按 Done；按「I will not」則告訴 agent 停下。agent 用 `browser_wait` 等待。
+- 用同一個 `run_id` 重送同樣的步驟時，已經做過的動作會跳過，所以續跑不會重複儲存或送出。
+
 ### Browser API
 
 桌面上的 Chromium 也會開放 [Chrome DevTools Protocol](https://chromedevtools.github.io/devtools-protocol/)（CDP），透過 web port 的 `/api/browser` 連線。瀏覽器工具就能用網頁結構和元素參照操作，不用靠像素，操作的也是使用者正在看的那個視窗。有三種用法：

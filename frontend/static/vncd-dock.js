@@ -751,8 +751,10 @@ function approvalWhat(a) {
   return JSON.stringify(g, null, 1);
 }
 
+let handoffs = [];
+
 function renderApprovals() {
-  const ids = approvals.map((a) => a.id).join();
+  const ids = approvals.map((a) => a.id).concat(handoffs.map((h) => h.id)).join();
   if (approvalBox.dataset.ids !== ids) {
     approvalBox.dataset.ids = ids;
     approvalBox.innerHTML = approvals.map((a) => `<div class="vncd_apr" data-id="${esc(a.id)}">
@@ -763,6 +765,14 @@ function renderApprovals() {
       <div class="vncd_apr_btns">
         <button data-decide="deny">${esc(_('Deny'))}</button>
         <button class="vncd_apr_yes" data-decide="approve">${esc(_('Approve once'))}</button>
+      </div></div>`).join('') + handoffs.map((h) => `<div class="vncd_apr" data-handoff="${esc(h.id)}">
+      <h4>${esc(_('The agent needs you'))}</h4>
+      <div>${esc(h.reason)}</div>
+      <div class="vncd_apr_meta">${esc(h.url)}${h.agent ? ' · ' + esc(h.agent) : ''}</div>
+      <div class="vncd_apr_meta">${esc(_('Take over, do it on the desktop, then hand back.'))}</div>
+      <div class="vncd_apr_btns">
+        <button data-finish="cancel">${esc(_('I will not'))}</button>
+        <button class="vncd_apr_yes" data-finish="done">${esc(_('Done'))}</button>
       </div></div>`).join('');
   }
   layer.querySelectorAll('.vncd_apr_target').forEach((e) => e.remove());
@@ -781,6 +791,18 @@ function renderApprovals() {
 }
 
 approvalBox.addEventListener('click', async (e) => {
+  const f = e.target.closest('[data-finish]');
+  if (f) {
+    const card = f.closest('[data-handoff]');
+    card.querySelectorAll('button').forEach((x) => { x.disabled = true; });
+    await fetch(apiUrl(`handoffs/${encodeURIComponent(card.dataset.handoff)}`), {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ done: f.dataset.finish === 'done' }),
+    }).catch(() => card.querySelectorAll('button').forEach((x) => { x.disabled = false; }));
+    return;
+  }
   const b = e.target.closest('[data-decide]');
   if (!b) return;
   const card = b.closest('[data-id]');
@@ -800,6 +822,7 @@ window.addEventListener('resize', renderApprovals);
 
 function onState(d) {
   approvals = d.approvals || [];
+  handoffs = d.handoffs || [];
   renderApprovals();
   if (d.config.webPassword) wrap.querySelector('[data-row=logout]').hidden = false;
   if (d.config.webPassword && d.config.agentApi !== false) wrap.querySelector('[data-row=tokens]').hidden = false;
