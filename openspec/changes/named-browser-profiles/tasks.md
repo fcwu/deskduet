@@ -12,4 +12,4 @@
 
 ## 3. Check
 
-- [ ] 3.1 On a built xfce4 image with `BROWSER_PROFILES=work`: a cookie set in a `work` task is there for the next `work` task and after a container restart, and not in the default browser
+- [x] 3.1 On a built xfce4 image with `BROWSER_PROFILES=work`: a cookie set in a `work` task is there for the next `work` task and after a container restart, and not in the default browser
