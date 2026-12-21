@@ -13,4 +13,4 @@
 
 ## 3. Check
 
-- [ ] 3.1 On a built xfce4 image: a click aimed at a spot a new window covered after the screenshot is refused; after a new screenshot it runs
+- [x] 3.1 On a built xfce4 image: a click aimed at a spot a new window covered after the screenshot is refused; after a new screenshot it runs
