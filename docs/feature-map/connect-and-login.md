@@ -11,7 +11,9 @@ Specs: web-gateway: Web client, VNC over WebSocket, Health API, Relative URL roo
 - cookie: named `deskduet_session_<port>` after the port in the address, or `COOKIE_NAME`.
 - script credentials: `Authorization: Bearer <password>` on every `/api/` path.
 - throttling: each wrong password is answered after at least 1 second; the 11th within 15 minutes from one address gets 429.
-- logout: the dock's Log out, or the bar's `logout` item.
+- login page: one password field and Log in; a wrong password shows "Wrong password" after the 1 s delay.
+- connection status: the dock shows Connecting, Connected with the screen size, or Reconnecting. Without `WEB_PASSWORD` the page reconnects by itself after a container restart; with it, the restart ends every session and the page falls back to the login page.
+- logout: the dock's Log out, or the bar's `logout` item; it ends the session and shows the login page.
 - open warning: without `WEB_PASSWORD`, vncd logs a warning that anyone on the port controls the desktop.
 - sub-path: `RELATIVE_URL_ROOT=desk` serves under `/desk/` as well as the root.
 - health: `GET /api/health` answers `success` or 503; unauthenticated on 127.0.0.1:6079 inside the container for the image health check.

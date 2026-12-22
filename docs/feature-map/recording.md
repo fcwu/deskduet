@@ -11,7 +11,7 @@ Specs: web-gateway: Recording mode in the state API, Recording switch, Action re
 - records: each frame lists the inputs since the one before, who made them, and the agent's `note`. `exec`, `write_file` and `clipboard_set` count as agent input.
 - text: typed text, commands and clipboard text are stored only with `RECORD_TEXT=true`; otherwise only their length.
 - API: `GET /api/actions?since=0`, `GET /api/actions/<seq>.jpg`, `GET /api/record`.
-- panel: the Activity button in the dock or the bar's `activity` item; 20 newest, click a frame to enlarge.
+- panel: the Activity button in the dock or the bar's `activity` item. Off, Agent and All mode buttons; "Nothing recorded yet." when empty; the 20 newest records, newest first; a click on a frame opens it full size in `#vncd_act_view`, a click or Escape closes it.
 - storage: 500 records, 64 MiB of frames in memory; `ACTION_LOG_DIR` also writes `<seq>.json` and `<seq>.jpg`.
 - bar: the `recording` item shows a red dot while a window is open.
 

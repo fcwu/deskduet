@@ -7,6 +7,7 @@ Specs: web-gateway: Agent tokens, Managing agent tokens, Saying when tokens cann
 ## Sub-features
 
 - page: `tokens.html`, from the dock settings → Agent tokens → Manage. Lists tokens, makes one with a label, scopes and an expiry, shows the token once, revokes.
+- page elements: Label, the scope list with a description under each, Expires after (hours), Make token; the new token in `#secret` with Copy; the list with Revoke per token; `#limit` for the root and default-password warning; `#error` for a refused request.
 - scopes: `desktop:observe`, `desktop:act`, `browser:observe`, `browser:act`, `browser:profiles`, `browser:cdp`, `exec`, `file:read`, `file:write`, `clipboard:read`, `clipboard:write`. Each has an inline description in the page; the README has the table.
 - HTTP: `GET /api/tokens`, `POST /api/tokens` (`label`, `scopes`, `expires_in_hours`), `DELETE /api/tokens/<id>`, with the web password only.
 - enforcement: `tools/list` shows only allowed tools; other calls get an error naming the missing scope, HTTP 403.
