@@ -64,7 +64,7 @@ const SCOPES = {
   'desktop:observe': { desc: 'Screenshots, the window list, waiting for the screen, the action journal', tools: 'screenshot, list_windows, wait, actions', risky: false },
   'desktop:act': { desc: 'Mouse and keyboard on the desktop, typing into a terminal included', tools: 'click, move, drag, scroll, key, type, resolve_action', risky: true },
   'browser:observe': { desc: 'Read web pages as accessibility snapshots', tools: 'browser_snapshot, browser_wait', risky: false },
-  'browser:act': { desc: 'Act on web pages through snapshot refs', tools: 'browser_click_ref, browser_fill_ref, browser_run', risky: false },
+  'browser:act': { desc: 'Act on web pages through snapshot refs', tools: 'browser_click_ref, browser_fill_ref, browser_run, browser_task_start, browser_task_stop', risky: false },
   'browser:cdp': { desc: 'The Browser API at /api/browser: all of Chromium, its cookies and saved passwords included', tools: '', risky: true },
   'exec': { desc: 'Commands as the desktop user', tools: 'exec', risky: true },
   'file:read': { desc: 'Read files in the home', tools: 'read_file', risky: false },

@@ -171,6 +171,8 @@ pub struct AppState {
     pub snapshots: crate::snapshot::Snapshots,
     /// Steps the agent waits for the person to do.
     pub handoffs: crate::runs::Handoffs,
+    /// Agent tasks and the browser tabs each holds.
+    pub tasks: crate::tasks::Tasks,
 }
 
 #[derive(Debug, serde::Serialize, PartialEq)]
@@ -210,6 +212,8 @@ pub struct StateData {
     pub approvals: Vec<crate::approvals::Approval>,
     /// Steps the agent waits for the person to do.
     pub handoffs: Vec<crate::runs::Handoff>,
+    /// Browser tasks that are not stopped.
+    pub tasks: Vec<crate::tasks::Task>,
 }
 
 pub enum ResetOutcome {
@@ -271,6 +275,7 @@ impl AppState {
                 browser,
                 snapshots: Default::default(),
                 handoffs: Default::default(),
+                tasks: Default::default(),
             }
         })
     }
@@ -370,6 +375,7 @@ impl AppState {
             agent_action: self.activity.last(),
             approvals: self.approvals.pending(crate::record::now_ms()),
             handoffs: self.handoffs.waiting(),
+            tasks: self.tasks.open(),
         }
     }
 

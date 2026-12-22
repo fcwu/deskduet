@@ -266,6 +266,8 @@ wrap.innerHTML = `
       <div>${esc(_('View only'))}</div>
       <button class="vncd_dock_sw" data-setting="noVNC_setting_view_only"></button>
     </div>
+    <h3 data-row="tasks" hidden>${esc(_('Browser tasks'))}</h3>
+    <div id="vncd_tasks"></div>
     <div class="vncd_dock_row" data-row="tokens" hidden>
       <div>${esc(_('Agent tokens'))}</div>
       <button data-action="tokens" title="${esc(_('Keys for agents that open only part of the agent API'))}">${esc(_('Manage'))}</button>
@@ -819,7 +821,44 @@ approvalBox.addEventListener('click', async (e) => {
 });
 window.addEventListener('resize', renderApprovals);
 
+let tasksSeen = '';
+
+function renderTasks(tasks) {
+  const key = JSON.stringify(tasks);
+  if (key === tasksSeen) return;
+  tasksSeen = key;
+  wrap.querySelector('[data-row=tasks]').hidden = !tasks.length;
+  wrap.querySelector('#vncd_tasks').innerHTML = tasks.map((t) => {
+    const paused = t.status === 'taken_over';
+    const where = t.isolation === 'shared_profile' ? _('your browser profile') : _('separate cookies');
+    return `<div class="vncd_dock_row" data-task="${esc(t.id)}">
+      <div>${esc(t.name)}<small>${esc(where)} · ${esc(paused ? _('you have it') : _('agent working'))}${t.agent ? ' · ' + esc(t.agent) : ''}</small></div>
+      <button data-task-action="${paused ? 'hand_back' : 'take_over'}">${esc(paused ? _('Hand back') : _('Take over'))}</button>
+      <button class="vncd_dock_danger" data-task-action="stop" title="${esc(_('End the task and close its tabs'))}">${esc(_('Stop'))}</button>
+    </div>`;
+  }).join('');
+}
+
+wrap.querySelector('#vncd_tasks').addEventListener('click', async (e) => {
+  const b = e.target.closest('[data-task-action]');
+  if (!b) return;
+  e.stopPropagation();
+  const row = b.closest('[data-task]');
+  row.querySelectorAll('button').forEach((x) => { x.disabled = true; });
+  try {
+    await fetch(apiUrl(`tasks/${encodeURIComponent(row.dataset.task)}`), {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ action: b.dataset.taskAction }),
+    });
+  } finally {
+    tasksSeen = '';
+  }
+});
+
 function onState(d) {
+  renderTasks(d.tasks || []);
   approvals = d.approvals || [];
   handoffs = d.handoffs || [];
   renderApprovals();

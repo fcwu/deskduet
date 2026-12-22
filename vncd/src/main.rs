@@ -28,6 +28,7 @@ mod setup;
 mod snapshot;
 mod state;
 mod supervisor;
+mod tasks;
 mod tokens;
 mod upload;
 mod vncinput;

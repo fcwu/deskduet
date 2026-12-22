@@ -315,7 +315,7 @@ The web password opens everything: the page, every MCP tool, `exec`, files and C
 | `desktop:observe` | Screenshots, the window list, waiting for the screen, the action journal | `screenshot`, `list_windows`, `wait`, `actions` |  |
 | `desktop:act` | Mouse and keyboard on the desktop, typing into a terminal included | `click`, `move`, `drag`, `scroll`, `key`, `type`, `resolve_action` | yes |
 | `browser:observe` | Read web pages as accessibility snapshots | `browser_snapshot`, `browser_wait` |  |
-| `browser:act` | Act on web pages through snapshot refs | `browser_click_ref`, `browser_fill_ref`, `browser_run` |  |
+| `browser:act` | Act on web pages through snapshot refs | `browser_click_ref`, `browser_fill_ref`, `browser_run`, `browser_task_start`, `browser_task_stop` |  |
 | `browser:cdp` | The Browser API at `/api/browser`: all of Chromium, its cookies and saved passwords included | — | yes |
 | `exec` | Commands as the desktop user | `exec` | yes |
 | `file:read` | Read files in the home | `read_file` |  |
@@ -515,6 +515,17 @@ For routine flows the agent can send several steps at once with `browser_run`, f
 - A step the agent marks `"ask": true` waits for your approval. The tool tells the agent to mark every step that submits, pays, deletes or publishes; `APPROVAL_REQUIRED` makes clicks or fills wait whatever the agent marks.
 - A sign-in page, a captcha or a `handoff` step is handed to you: a card says what the agent needs. Take over, do it, and hand back, or press Done; "I will not" tells the agent to stop. The agent waits with `browser_wait`.
 - Running the same steps again with the same `run_id` skips steps that already acted, so a resumed run does not save or submit twice.
+
+### Browser tasks
+
+An agent can open its own tab with `browser_task_start` and pass the task id to the browser tools, so two tasks, or a task and you, do not act on each other's tabs. Tools called without a task leave every task's tabs alone.
+
+- `isolated_context`, the default, starts with no cookies or sign-ins and is thrown away when the task stops.
+- `shared_profile` uses the browser's own profile: the task can use every site you are signed in to there.
+
+Neither is a sandbox. Both run in the same Chromium as your own browsing, and a page in either can do whatever a web page can.
+
+Open tasks are listed in the dock. Take over pauses one task while the others go on, Hand back resumes it, and Stop closes its tabs.
 
 ### Browser API
 

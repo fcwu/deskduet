@@ -238,6 +238,7 @@ fn tool_list() -> Value {
             "name": "browser_snapshot",
             "description": "Read the Chromium tab as text: its accessibility tree with a ref such as e12 on each element, across iframes, shadow roots and portals. Cheaper and more exact than a screenshot for web pages. Password fields show no value. Refs act only while this is the latest snapshot of the tab and the element still has the same role and name.",
             "inputSchema": {"type": "object", "properties": {
+                "task": {"type": "string", "description": "A browser task id from browser_task_start: act only in that task's tabs"},
                 "page": {"type": "string", "description": "A tab id from an earlier snapshot; the most recently used tab when left out"},
             }},
             "annotations": {"readOnlyHint": true},
@@ -246,6 +247,7 @@ fn tool_list() -> Value {
             "name": "browser_click_ref",
             "description": "Click an element of the latest browser snapshot by its ref, with real mouse events. Refused when the element changed, moved under something else, or a newer snapshot exists: take a new snapshot. Before a click that cannot be undone, such as one that submits, pays, deletes or publishes, get the person's approval with request_approval.",
             "inputSchema": {"type": "object", "properties": {
+                "task": {"type": "string", "description": "A browser task id from browser_task_start: act only in that task's tabs"},
                 "ref": {"type": "string"},
                 "snapshot_id": {"type": "string", "description": "The snapshot the ref comes from; the latest when left out"},
             }, "required": ["ref"]},
@@ -254,6 +256,7 @@ fn tool_list() -> Value {
             "name": "browser_fill_ref",
             "description": "Replace the text of a field from the latest browser snapshot by its ref, as typed input.",
             "inputSchema": {"type": "object", "properties": {
+                "task": {"type": "string", "description": "A browser task id from browser_task_start: act only in that task's tabs"},
                 "ref": {"type": "string"},
                 "text": {"type": "string"},
                 "snapshot_id": {"type": "string"},
@@ -263,12 +266,29 @@ fn tool_list() -> Value {
             "name": "browser_run",
             "description": "Run up to 50 browser steps in the tab, finding elements by role and name as browser_snapshot shows them. Each step is one of goto, wait_for, click, fill, extract, assert or handoff (see the step schema). click, fill and assert wait up to 5 s for their element (timeout_ms); when a click starts work whose result the page shows later, such as a spinner and then \"Saved\", add a wait_for step for that result before going on. Mark with \"ask\": true every step that cannot be undone, one that submits, sends, pays, buys, deletes, publishes, or changes an account or settings: the run stops there for the person's approval, then resume with approval_id. The run stops at a checkpoint, with a snapshot, when an element is missing or ambiguous, the page moves to another site or an assertion fails, and hands sign-ins, captchas and handoff steps to the person. Run the same steps again with the same run_id and from to resume: steps that already acted are not repeated.",
             "inputSchema": {"type": "object", "properties": {
+                "task": {"type": "string", "description": "A browser task id from browser_task_start: act only in that task's tabs"},
                 "steps": {"type": "array", "items": crate::runs::step_schema(), "minItems": 1, "maxItems": crate::runs::MAX_STEPS},
                 "run_id": {"type": "string", "description": "Name a run to resume it; a new one when left out"},
                 "from": {"type": "integer", "minimum": 0, "default": 0},
                 "approval_id": {"type": "string", "description": "The approval for the step the run stopped at"},
                 "page": {"type": "string", "description": "A tab id; the most recently used tab when left out"},
             }, "required": ["steps"]},
+        },
+        {
+            "name": "browser_task_start",
+            "description": "Open a browser task: a new tab only this task acts on. isolated_context (the default) starts with no cookies or sign-ins and is thrown away when the task stops; shared_profile uses the browser's own profile with its sign-ins. Neither is a sandbox. Pass the task id to browser_snapshot, browser_click_ref, browser_fill_ref and browser_run.",
+            "inputSchema": {"type": "object", "properties": {
+                "name": {"type": "string", "description": "What the task is for, shown to the person"},
+                "isolation": {"type": "string", "enum": ["isolated_context", "shared_profile"], "default": "isolated_context"},
+                "url": {"type": "string", "default": "about:blank"},
+            }, "required": ["name"]},
+        },
+        {
+            "name": "browser_task_stop",
+            "description": "Stop a browser task: close its tabs and, for isolated_context, throw away its cookies.",
+            "inputSchema": {"type": "object", "properties": {
+                "task": {"type": "string"},
+            }, "required": ["task"]},
         },
         {
             "name": "browser_wait",
@@ -514,14 +534,36 @@ async fn browser_tool(state: &Arc<AppState>, name: &str, args: Value) -> Value {
     let port = state.browser.port();
     let s = |k: &str| args.get(k).and_then(Value::as_str);
     let snaps = &state.snapshots;
+    let tabs = crate::snapshot::pages(port).await.unwrap_or_default();
+    let open: Vec<String> = tabs.iter().map(|p| p.id.clone()).collect();
+    let task = s("task");
+    // The tab this call acts on must be the task's, or no task's.
+    let page = match name {
+        "browser_snapshot" => s("page").map(String::from),
+        _ => snaps.page_of(s("snapshot_id")),
+    };
+    let page = match (name, page) {
+        ("browser_snapshot", page) => match state.tasks.resolve(task, page.as_deref(), &open) {
+            Ok(p) => p,
+            Err(e) => return tool_error(e),
+        },
+        (_, Some(p)) => match state.tasks.resolve(task, Some(&p), &open) {
+            Ok(p) => p,
+            Err(e) => return tool_error(e),
+        },
+        (_, None) => None,
+    };
     let done = match name {
         "browser_snapshot" => {
-            return match crate::snapshot::take(snaps, port, s("page")).await {
+            return match crate::snapshot::take(snaps, port, page.as_deref()).await {
                 Ok(t) => {
-                    let tabs = crate::snapshot::pages(port).await.unwrap_or_default();
+                    let mine = |id: &str| match task {
+                        Some(t) => state.tasks.holder(id).as_deref() == Some(t),
+                        None => state.tasks.holder(id).is_none(),
+                    };
                     let others: Vec<String> = tabs
                         .iter()
-                        .filter(|p| p.id != t.page.id)
+                        .filter(|p| p.id != t.page.id && mine(&p.id))
                         .map(|p| format!("{} \"{}\"", p.id, p.title))
                         .collect();
                     let mut head = format!(
@@ -563,6 +605,70 @@ async fn browser_tool(state: &Arc<AppState>, name: &str, args: Value) -> Value {
     }
 }
 
+async fn browser_task_start_tool(state: &Arc<AppState>, args: Value, agent: Option<&str>) -> Value {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Req {
+        name: String,
+        isolation: Option<crate::tasks::Isolation>,
+        url: Option<String>,
+    }
+    let req: Req = match serde_json::from_value(args) {
+        Ok(r) => r,
+        Err(e) => return tool_error(format!("invalid arguments: {e}")),
+    };
+    if let Err(e) = state.tasks.check_room() {
+        return tool_error(e);
+    }
+    if let Err(e) = state.browser.ensure().await {
+        return tool_error(format!("Chromium is not running: {e}"));
+    }
+    let isolation = req
+        .isolation
+        .unwrap_or(crate::tasks::Isolation::IsolatedContext);
+    let url = req.url.unwrap_or_else(|| "about:blank".into());
+    let isolated = isolation == crate::tasks::Isolation::IsolatedContext;
+    let (tab, context) = match crate::snapshot::new_tab(state.browser.port(), &url, isolated).await
+    {
+        Ok(r) => r,
+        Err(e) => return tool_error(format!("cannot open a tab: {e:#}")),
+    };
+    let t = state
+        .tasks
+        .add(&req.name, isolation, context, tab, agent, record::now_ms());
+    state.notify();
+    let iso = serde_json::to_value(isolation).unwrap_or_default();
+    json!({
+        "content": [{"type": "text", "text": format!(
+            "Browser task {} opened tab {} ({}). Pass task {} to the browser tools.",
+            t.id, t.pages[0], iso.as_str().unwrap_or(""), t.id
+        )}],
+        "structuredContent": {"task": t.id, "page": t.pages[0], "isolation": iso},
+    })
+}
+
+async fn browser_task_stop_tool(state: &Arc<AppState>, args: Value) -> Value {
+    let Some(id) = args.get("task").and_then(Value::as_str) else {
+        return tool_error("task is required".into());
+    };
+    let t = match state.tasks.act(id, crate::tasks::Action::Stop) {
+        Ok(t) => t,
+        Err(e) => return tool_error(e),
+    };
+    state.notify();
+    stop_task_tabs(state, &t).await;
+    text(format!("Stopped browser task {id} and closed its tabs"))
+}
+
+/// Close a stopped task's tabs and context.
+pub async fn stop_task_tabs(state: &AppState, t: &crate::tasks::Task) {
+    if let Err(e) =
+        crate::snapshot::close_tabs(state.browser.port(), &t.pages, t.context.as_deref()).await
+    {
+        tracing::warn!("browser task {}: cannot close its tabs: {e:#}", t.id);
+    }
+}
+
 static RUNS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 async fn browser_run_tool(state: &Arc<AppState>, args: Value, agent: Option<&str>) -> Value {
@@ -573,6 +679,7 @@ async fn browser_run_tool(state: &Arc<AppState>, args: Value, agent: Option<&str
         from: Option<usize>,
         approval_id: Option<String>,
         page: Option<String>,
+        task: Option<String>,
     }
     let req: Req = match serde_json::from_value(args) {
         Ok(r) => r,
@@ -588,6 +695,19 @@ async fn browser_run_tool(state: &Arc<AppState>, args: Value, agent: Option<&str
     if let Err(e) = state.browser.ensure().await {
         return tool_error(format!("Chromium is not running: {e}"));
     }
+    let open: Vec<String> = crate::snapshot::pages(state.browser.port())
+        .await
+        .unwrap_or_default()
+        .into_iter()
+        .map(|p| p.id)
+        .collect();
+    let page = match state
+        .tasks
+        .resolve(req.task.as_deref(), req.page.as_deref(), &open)
+    {
+        Ok(p) => p,
+        Err(e) => return tool_error(e),
+    };
     let run_id = req.run_id.unwrap_or_else(|| {
         format!(
             "run_{}_{}",
@@ -600,7 +720,7 @@ async fn browser_run_tool(state: &Arc<AppState>, args: Value, agent: Option<&str
         run_id,
         steps: req.steps,
         from,
-        page: req.page,
+        page,
         approval_id: req.approval_id,
         agent,
     }
@@ -918,6 +1038,15 @@ pub const SIDE_EFFECTS: &[&str] = &[
     "browser_fill_ref",
 ];
 
+/// Every tool's schema offers `note`; the tools that have no use for it
+/// drop it before reading their arguments.
+fn without_note(mut args: Value) -> Value {
+    if let Some(o) = args.as_object_mut() {
+        o.remove("note");
+    }
+    args
+}
+
 /// Run a tool, through the journal when it changes the desktop. `None`
 /// for an unknown tool.
 async fn call(
@@ -928,11 +1057,19 @@ async fn call(
 ) -> Option<Value> {
     use crate::journal::{Begin, State};
     match name {
-        "actions" => return Some(actions_tool(&state, args)),
-        "resolve_action" => return Some(resolve_tool(&state, args)),
+        "actions" => return Some(actions_tool(&state, without_note(args))),
+        "resolve_action" => return Some(resolve_tool(&state, without_note(args))),
         "request_approval" => return Some(request_approval_tool(&state, args, agent).await),
-        "wait_approval" => return Some(wait_approval_tool(&state, args).await),
+        "wait_approval" => return Some(wait_approval_tool(&state, without_note(args)).await),
         // Each step is journaled on its own, under the agent's name.
+        "browser_task_start" => {
+            if state.taken_over() {
+                return Some(taken_over_error());
+            }
+            let gate: &dyn InputGate = state.as_ref();
+            gate.did("Opened a browser task".into());
+            return Some(browser_task_start_tool(&state, without_note(args), agent).await);
+        }
         "browser_run" => {
             if state.taken_over() {
                 return Some(taken_over_error());
@@ -1086,6 +1223,8 @@ async fn call_tool(state: Arc<AppState>, name: &str, args: Value) -> Option<Valu
                 | "browser_click_ref"
                 | "browser_fill_ref"
                 | "browser_run"
+                | "browser_task_start"
+                | "browser_task_stop"
         )
     {
         return Some(taken_over_error());
@@ -1131,6 +1270,7 @@ async fn call_tool(state: Arc<AppState>, name: &str, args: Value) -> Option<Valu
             Some(browser_tool(&state, name, args).await)
         }
         "browser_wait" => Some(browser_wait_tool(&state, args).await),
+        "browser_task_stop" => Some(browser_task_stop_tool(&state, args).await),
         "clipboard_set" => Some(clipboard_set_tool(&state.clipboard, args)),
         "screenshot" => {
             let bounds: Bounds = match serde_json::from_value(args) {

@@ -309,7 +309,7 @@ agent 用 agent token 時，核准才擋得住 agent 自己核准自己。用網
 | `desktop:observe` | 截圖、視窗清單、等待畫面變化、action journal | `screenshot`、`list_windows`、`wait`、`actions` |  |
 | `desktop:act` | 桌面上的滑鼠與鍵盤，包括在 terminal 打字 | `click`、`move`、`drag`、`scroll`、`key`、`type`、`resolve_action` | 是 |
 | `browser:observe` | 以 accessibility snapshot 讀網頁 | `browser_snapshot`、`browser_wait` |  |
-| `browser:act` | 透過 snapshot ref 操作網頁 | `browser_click_ref`、`browser_fill_ref`、`browser_run` |  |
+| `browser:act` | 透過 snapshot ref 操作網頁 | `browser_click_ref`、`browser_fill_ref`、`browser_run`、`browser_task_start`、`browser_task_stop` |  |
 | `browser:cdp` | `/api/browser` 的 Browser API：整個 Chromium，包括 cookie 與儲存的密碼 | — | 是 |
 | `exec` | 以桌面使用者身分執行指令 | `exec` | 是 |
 | `file:read` | 讀 home 裡的檔案 | `read_file` |  |
@@ -509,6 +509,17 @@ snap_3 of tab 141E3D57… "Sign in" https://example.com/login
 - agent 標了 `"ask": true` 的步驟會先等你核准。工具說明要求 agent 把送出、付款、刪除或對外發布的步驟都標上；`APPROVAL_REQUIRED` 則不論 agent 有沒有標，都讓點擊或填寫等你核准。
 - 登入頁、captcha 或 `handoff` 步驟會交給你：卡片寫著 agent 需要你做什麼。接手、做完、交還，或按 Done；按「I will not」則告訴 agent 停下。agent 用 `browser_wait` 等待。
 - 用同一個 `run_id` 重送同樣的步驟時，已經做過的動作會跳過，所以續跑不會重複儲存或送出。
+
+### Browser task
+
+agent 可以用 `browser_task_start` 開自己的分頁，並把 task id 傳給 browser 工具，這樣兩個 task 之間、task 與你之間就不會動到彼此的分頁。沒帶 task 的呼叫不會碰任何 task 的分頁。
+
+- `isolated_context` 是預設值，開始時沒有 cookie 也沒有登入狀態，task 停止時整個丟掉。
+- `shared_profile` 使用瀏覽器本身的 profile：你在那裡登入過的網站，task 都能用。
+
+兩者都不是沙箱。它們和你自己的瀏覽跑在同一個 Chromium 裡，頁面能做的事情跟一般網頁一樣。
+
+開著的 task 會列在 dock 裡。Take over 只暫停那一個 task，其他照常進行；Hand back 讓它繼續；Stop 會關掉它的分頁。
 
 ### Browser API
 

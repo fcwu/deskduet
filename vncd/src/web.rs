@@ -408,6 +408,7 @@ fn app_with(
         .route("/api/tokens/{id}", axum::routing::delete(api_token_delete))
         .route("/api/approvals/{id}/decision", post(api_approval_decide))
         .route("/api/handoffs/{id}", post(api_handoff))
+        .route("/api/tasks/{id}", post(api_task))
         .route("/api/type", post(api_type))
         .route("/api/control", get(api_control).put(api_control_put))
         .route_layer(middleware::from_fn(type_guard));
@@ -1103,6 +1104,46 @@ async fn api_handoff(
     ctx.state.notify();
     match r {
         Ok(h) => Json(json!({"code": 200, "data": h})).into_response(),
+        Err(e) => api_error(StatusCode::CONFLICT, &anyhow::anyhow!(e)),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TaskAction {
+    action: crate::tasks::Action,
+}
+
+/// `POST /api/tasks/{id}` `{"action": "take_over" | "hand_back" | "stop"}`:
+/// the person pauses one browser task, resumes it, or ends it and closes
+/// its tabs.
+async fn api_task(
+    State(ctx): State<Ctx>,
+    GrantOf(grant): GrantOf,
+    axum::extract::Path(id): axum::extract::Path<String>,
+    body: axum::body::Bytes,
+) -> Response {
+    if grant != Grant::Person {
+        let status = StatusCode::FORBIDDEN;
+        return (
+            status,
+            Json(json!({"code": status.as_u16(), "errorMessage": "an agent token cannot change browser tasks here"})),
+        )
+            .into_response();
+    }
+    let a: TaskAction = match serde_json::from_slice(&body) {
+        Ok(a) => a,
+        Err(e) => return api_error(StatusCode::BAD_REQUEST, &e.into()),
+    };
+    let r = ctx.state.tasks.act(&id, a.action);
+    ctx.state.notify();
+    match r {
+        Ok(t) => {
+            if a.action == crate::tasks::Action::Stop {
+                crate::mcp::stop_task_tabs(&ctx.state, &t).await;
+            }
+            Json(json!({"code": 200, "data": t})).into_response()
+        }
         Err(e) => api_error(StatusCode::CONFLICT, &anyhow::anyhow!(e)),
     }
 }
@@ -3309,6 +3350,27 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn every_tool_takes_the_note_its_schema_offers() {
+        let (svc, _a, _d) = agent_setup(&[("AGENT_API", "true"), ("MODE", "agent")]);
+        for name in [
+            "actions",
+            "resolve_action",
+            "wait_approval",
+            "browser_task_start",
+            "exec",
+            "read_file",
+            "write_file",
+            "clipboard_set",
+        ] {
+            let r = mcp_call(&svc, name, json!({"note": "why"})).await;
+            assert!(
+                !r.to_string().contains("unknown field `note`"),
+                "{name}: {r}"
+            );
+        }
+    }
+
     async fn decide(
         svc: &axum::routing::RouterIntoService<Body>,
         id: &str,
@@ -3484,6 +3546,28 @@ mod tests {
         // Calls the policy does not name run without asking.
         let r = mcp_call(&svc, "key", json!({"keys": "Escape"})).await;
         assert_ne!(r["isError"], true, "{r}");
+    }
+
+    #[tokio::test]
+    async fn the_person_pauses_and_stops_browser_tasks() {
+        let (svc, _agent, _d) = agent_setup(&[("AGENT_API", "true"), ("MODE", "agent")]);
+        assert_eq!(state_data(&svc).await["tasks"], json!([]));
+        let stop = json!({"action": "stop"}).to_string();
+        assert_eq!(
+            send(&svc, "POST", "/api/tasks/tsk_1", &[JSON], &stop)
+                .await
+                .0,
+            StatusCode::CONFLICT
+        );
+        let bad = json!({"action": "explode"}).to_string();
+        assert_eq!(
+            send(&svc, "POST", "/api/tasks/tsk_1", &[JSON], &bad)
+                .await
+                .0,
+            StatusCode::BAD_REQUEST
+        );
+        let r = mcp_call(&svc, "browser_task_stop", json!({"task": "tsk_9"})).await;
+        assert_eq!(r["isError"], true);
     }
 
     #[tokio::test]
@@ -4211,6 +4295,8 @@ mod tests {
                 "browser_click_ref",
                 "browser_fill_ref",
                 "browser_run",
+                "browser_task_start",
+                "browser_task_stop",
                 "browser_wait",
                 "actions",
                 "request_approval",
