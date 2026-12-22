@@ -314,8 +314,8 @@ The web password opens everything: the page, every MCP tool, `exec`, files and C
 |---|---|---|---|
 | `desktop:observe` | Screenshots, the window list, waiting for the screen, the action journal | `screenshot`, `list_windows`, `wait`, `actions` |  |
 | `desktop:act` | Mouse and keyboard on the desktop, typing into a terminal included | `click`, `move`, `drag`, `scroll`, `key`, `type`, `resolve_action` | yes |
-| `browser:observe` | Read web pages as accessibility snapshots | `browser_snapshot` |  |
-| `browser:act` | Act on web pages through snapshot refs | `browser_click_ref`, `browser_fill_ref` |  |
+| `browser:observe` | Read web pages as accessibility snapshots | `browser_snapshot`, `browser_wait` |  |
+| `browser:act` | Act on web pages through snapshot refs | `browser_click_ref`, `browser_fill_ref`, `browser_run` |  |
 | `browser:cdp` | The Browser API at `/api/browser`: all of Chromium, its cookies and saved passwords included | — | yes |
 | `exec` | Commands as the desktop user | `exec` | yes |
 | `file:read` | Read files in the home | `read_file` |  |
@@ -496,6 +496,25 @@ snap_3 of tab 141E3D57… "Sign in" https://example.com/login
 - The agent decides which clicks to ask you about: the tool tells it to call `request_approval` before a click that submits, pays, deletes or publishes. To make every click wait, add `browser_click_ref` to `APPROVAL_REQUIRED`.
 
 On a page with nested and cross-site iframes, shadow roots, a portal and a virtualized list, a snapshot was about half the size of Playwright MCP's and took 9 ms against about 245 ms.
+
+### Browser runs and handing steps to you
+
+For routine flows the agent can send several steps at once with `browser_run`, finding elements by role and name instead of refs:
+
+```json
+{"run_id": "profile-1", "steps": [
+  {"goto": "https://example.com/profile"},
+  {"fill": {"role": "textbox", "name": "Display name", "text": "Ann"}},
+  {"click": {"role": "button", "name": "Save"}},
+  {"assert": {"text": "Saved"}}
+]}
+```
+
+- `click`, `fill` and `assert` wait up to 5 seconds for their element, longer with `timeout_ms`. For a result that takes longer, such as a report that is generated after a click, the agent adds `{"wait_for": {"text": "Report ready", "timeout_ms": 60000}}`.
+- The run stops at a checkpoint, with the page as a snapshot, when an element is still missing after the wait or more than one matches, when the page moves to a site the run did not name, or when an assertion fails.
+- A step the agent marks `"ask": true` waits for your approval. The tool tells the agent to mark every step that submits, pays, deletes or publishes; `APPROVAL_REQUIRED` makes clicks or fills wait whatever the agent marks.
+- A sign-in page, a captcha or a `handoff` step is handed to you: a card says what the agent needs. Take over, do it, and hand back, or press Done; "I will not" tells the agent to stop. The agent waits with `browser_wait`.
+- Running the same steps again with the same `run_id` skips steps that already acted, so a resumed run does not save or submit twice.
 
 ### Browser API
 

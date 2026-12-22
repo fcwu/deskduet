@@ -407,6 +407,7 @@ fn app_with(
         .route("/api/tokens", get(api_tokens).post(api_tokens_post))
         .route("/api/tokens/{id}", axum::routing::delete(api_token_delete))
         .route("/api/approvals/{id}/decision", post(api_approval_decide))
+        .route("/api/handoffs/{id}", post(api_handoff))
         .route("/api/type", post(api_type))
         .route("/api/control", get(api_control).put(api_control_put))
         .route_layer(middleware::from_fn(type_guard));
@@ -1068,6 +1069,40 @@ async fn api_approval_decide(
             );
             Json(json!({"code": 200, "data": a})).into_response()
         }
+        Err(e) => api_error(StatusCode::CONFLICT, &anyhow::anyhow!(e)),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct HandoffAnswer {
+    done: bool,
+}
+
+/// `POST /api/handoffs/{id}` `{"done": true}`: the person did the step
+/// the agent waits for, or with `false` will not.
+async fn api_handoff(
+    State(ctx): State<Ctx>,
+    GrantOf(grant): GrantOf,
+    axum::extract::Path(id): axum::extract::Path<String>,
+    body: axum::body::Bytes,
+) -> Response {
+    if grant != Grant::Person {
+        let status = StatusCode::FORBIDDEN;
+        return (
+            status,
+            Json(json!({"code": status.as_u16(), "errorMessage": "an agent token cannot answer a handoff"})),
+        )
+            .into_response();
+    }
+    let a: HandoffAnswer = match serde_json::from_slice(&body) {
+        Ok(a) => a,
+        Err(e) => return api_error(StatusCode::BAD_REQUEST, &e.into()),
+    };
+    let r = ctx.state.handoffs.finish(&id, a.done);
+    ctx.state.notify();
+    match r {
+        Ok(h) => Json(json!({"code": 200, "data": h})).into_response(),
         Err(e) => api_error(StatusCode::CONFLICT, &anyhow::anyhow!(e)),
     }
 }
@@ -3452,6 +3487,28 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn handoffs_show_on_the_page_and_end_by_the_person() {
+        let (svc, _agent, _d) = agent_setup(&[("AGENT_API", "true"), ("MODE", "agent")]);
+        let state = state_data(&svc).await;
+        assert_eq!(state["handoffs"], json!([]));
+        // Nothing to answer yet.
+        let answer = json!({"done": true}).to_string();
+        assert_eq!(
+            send(&svc, "POST", "/api/handoffs/hnd_1", &[JSON], &answer)
+                .await
+                .0,
+            StatusCode::CONFLICT
+        );
+        let r = mcp_call(
+            &svc,
+            "browser_wait",
+            json!({"handoff_id": "hnd_1", "timeout_ms": 1}),
+        )
+        .await;
+        assert_eq!(r["isError"], true);
+    }
+
+    #[tokio::test]
     async fn approvals_over_http_and_tokens() {
         let (svc, agent, _d) = agent_setup(&[
             ("AGENT_API", "true"),
@@ -4153,6 +4210,8 @@ mod tests {
                 "browser_snapshot",
                 "browser_click_ref",
                 "browser_fill_ref",
+                "browser_run",
+                "browser_wait",
                 "actions",
                 "request_approval",
                 "wait_approval",

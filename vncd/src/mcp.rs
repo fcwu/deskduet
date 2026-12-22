@@ -260,6 +260,26 @@ fn tool_list() -> Value {
             }, "required": ["ref", "text"]},
         },
         {
+            "name": "browser_run",
+            "description": "Run up to 50 browser steps in the tab, finding elements by role and name as browser_snapshot shows them. Each step is one of goto, wait_for, click, fill, extract, assert or handoff (see the step schema). click, fill and assert wait up to 5 s for their element (timeout_ms); when a click starts work whose result the page shows later, such as a spinner and then \"Saved\", add a wait_for step for that result before going on. Mark with \"ask\": true every step that cannot be undone, one that submits, sends, pays, buys, deletes, publishes, or changes an account or settings: the run stops there for the person's approval, then resume with approval_id. The run stops at a checkpoint, with a snapshot, when an element is missing or ambiguous, the page moves to another site or an assertion fails, and hands sign-ins, captchas and handoff steps to the person. Run the same steps again with the same run_id and from to resume: steps that already acted are not repeated.",
+            "inputSchema": {"type": "object", "properties": {
+                "steps": {"type": "array", "items": crate::runs::step_schema(), "minItems": 1, "maxItems": crate::runs::MAX_STEPS},
+                "run_id": {"type": "string", "description": "Name a run to resume it; a new one when left out"},
+                "from": {"type": "integer", "minimum": 0, "default": 0},
+                "approval_id": {"type": "string", "description": "The approval for the step the run stopped at"},
+                "page": {"type": "string", "description": "A tab id; the most recently used tab when left out"},
+            }, "required": ["steps"]},
+        },
+        {
+            "name": "browser_wait",
+            "description": "Wait for the person to finish a handoff from browser_run: returns done, cancelled or still waiting.",
+            "inputSchema": {"type": "object", "properties": {
+                "handoff_id": {"type": "string"},
+                "timeout_ms": {"type": "integer", "minimum": 0, "maximum": 600000, "default": 60000},
+            }, "required": ["handoff_id"]},
+            "annotations": {"readOnlyHint": true},
+        },
+        {
             "name": "actions",
             "description": "List the journal of actions that changed the desktop, newest first: action_id, tool, state (dispatched, confirmed, failed, uncertain, reconciled), times and a summary. An uncertain action was cut off while it ran, by a vncd restart, a timeout or a take over: look at the screen and settle it with resolve_action before acting on what it did.",
             "inputSchema": {"type": "object", "properties": {
@@ -541,6 +561,82 @@ async fn browser_tool(state: &Arc<AppState>, name: &str, args: Value) -> Value {
         Ok(t) => text(t),
         Err(e) => tool_error(format!("{e:#}")),
     }
+}
+
+static RUNS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+async fn browser_run_tool(state: &Arc<AppState>, args: Value, agent: Option<&str>) -> Value {
+    #[derive(Deserialize)]
+    struct Req {
+        steps: Vec<Value>,
+        run_id: Option<String>,
+        from: Option<usize>,
+        approval_id: Option<String>,
+        page: Option<String>,
+    }
+    let req: Req = match serde_json::from_value(args) {
+        Ok(r) => r,
+        Err(e) => return tool_error(format!("invalid arguments: {e}")),
+    };
+    if req.steps.is_empty() || req.steps.len() > crate::runs::MAX_STEPS {
+        return tool_error(format!("give 1 to {} steps", crate::runs::MAX_STEPS));
+    }
+    let from = req.from.unwrap_or(0);
+    if from >= req.steps.len() {
+        return tool_error(format!("from must be below {}", req.steps.len()));
+    }
+    if let Err(e) = state.browser.ensure().await {
+        return tool_error(format!("Chromium is not running: {e}"));
+    }
+    let run_id = req.run_id.unwrap_or_else(|| {
+        format!(
+            "run_{}_{}",
+            record::now_ms(),
+            RUNS.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1
+        )
+    });
+    crate::runs::Run {
+        state,
+        run_id,
+        steps: req.steps,
+        from,
+        page: req.page,
+        approval_id: req.approval_id,
+        agent,
+    }
+    .go()
+    .await
+    .to_value()
+}
+
+async fn browser_wait_tool(state: &Arc<AppState>, args: Value) -> Value {
+    #[derive(Deserialize)]
+    struct Req {
+        handoff_id: String,
+        timeout_ms: Option<u64>,
+    }
+    let req: Req = match serde_json::from_value(args) {
+        Ok(r) => r,
+        Err(e) => return tool_error(format!("invalid arguments: {e}")),
+    };
+    let timeout = Duration::from_millis(req.timeout_ms.unwrap_or(60_000).min(600_000));
+    let Some(h) = state.handoffs.wait(&req.handoff_id, timeout).await else {
+        return tool_error(format!("unknown handoff {}", req.handoff_id));
+    };
+    let status = serde_json::to_value(h.status).unwrap_or_default();
+    let next = match h.status {
+        crate::runs::HandoffStatus::Done => {
+            "the person is done; take a snapshot and run the remaining steps"
+        }
+        crate::runs::HandoffStatus::Waiting => "the person has not finished yet; wait again",
+        crate::runs::HandoffStatus::Cancelled => {
+            "the person will not do it; do not go on with this run"
+        }
+    };
+    json!({
+        "content": [{"type": "text", "text": format!("handoff {} is {}: {next}", h.id, status.as_str().unwrap_or(""))}],
+        "structuredContent": {"handoff_id": h.id, "status": status},
+    })
 }
 
 fn encoding_prop() -> Value {
@@ -836,6 +932,15 @@ async fn call(
         "resolve_action" => return Some(resolve_tool(&state, args)),
         "request_approval" => return Some(request_approval_tool(&state, args, agent).await),
         "wait_approval" => return Some(wait_approval_tool(&state, args).await),
+        // Each step is journaled on its own, under the agent's name.
+        "browser_run" => {
+            if state.taken_over() {
+                return Some(taken_over_error());
+            }
+            let gate: &dyn InputGate = state.as_ref();
+            gate.did("Ran browser steps".into());
+            return Some(browser_run_tool(&state, args, agent).await);
+        }
         _ => {}
     }
     if !SIDE_EFFECTS.contains(&name) {
@@ -980,6 +1085,7 @@ async fn call_tool(state: Arc<AppState>, name: &str, args: Value) -> Option<Valu
                 | "clipboard_set"
                 | "browser_click_ref"
                 | "browser_fill_ref"
+                | "browser_run"
         )
     {
         return Some(taken_over_error());
@@ -1024,6 +1130,7 @@ async fn call_tool(state: Arc<AppState>, name: &str, args: Value) -> Option<Valu
         "browser_snapshot" | "browser_click_ref" | "browser_fill_ref" => {
             Some(browser_tool(&state, name, args).await)
         }
+        "browser_wait" => Some(browser_wait_tool(&state, args).await),
         "clipboard_set" => Some(clipboard_set_tool(&state.clipboard, args)),
         "screenshot" => {
             let bounds: Bounds = match serde_json::from_value(args) {

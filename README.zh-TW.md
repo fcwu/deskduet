@@ -308,8 +308,8 @@ agent 用 agent token 時，核准才擋得住 agent 自己核准自己。用網
 |---|---|---|---|
 | `desktop:observe` | 截圖、視窗清單、等待畫面變化、action journal | `screenshot`、`list_windows`、`wait`、`actions` |  |
 | `desktop:act` | 桌面上的滑鼠與鍵盤，包括在 terminal 打字 | `click`、`move`、`drag`、`scroll`、`key`、`type`、`resolve_action` | 是 |
-| `browser:observe` | 以 accessibility snapshot 讀網頁 | `browser_snapshot` |  |
-| `browser:act` | 透過 snapshot ref 操作網頁 | `browser_click_ref`、`browser_fill_ref` |  |
+| `browser:observe` | 以 accessibility snapshot 讀網頁 | `browser_snapshot`、`browser_wait` |  |
+| `browser:act` | 透過 snapshot ref 操作網頁 | `browser_click_ref`、`browser_fill_ref`、`browser_run` |  |
 | `browser:cdp` | `/api/browser` 的 Browser API：整個 Chromium，包括 cookie 與儲存的密碼 | — | 是 |
 | `exec` | 以桌面使用者身分執行指令 | `exec` | 是 |
 | `file:read` | 讀 home 裡的檔案 | `read_file` |  |
@@ -490,6 +490,25 @@ snap_3 of tab 141E3D57… "Sign in" https://example.com/login
 - 哪些點擊要先問你，由 agent 判斷：工具說明要求它在送出、付款、刪除或對外發布之前呼叫 `request_approval`。要每次點擊都等你核准，就把 `browser_click_ref` 加進 `APPROVAL_REQUIRED`。
 
 在一個有巢狀與跨站 iframe、shadow root、portal 和虛擬列表的頁面上，snapshot 的大小約是 Playwright MCP 的一半，耗時 9 ms，對方約 245 ms。
+
+### Browser run 與交給你處理的步驟
+
+例行流程可以用 `browser_run` 一次送出多個步驟，以 role 與名稱找元素，不需要 ref：
+
+```json
+{"run_id": "profile-1", "steps": [
+  {"goto": "https://example.com/profile"},
+  {"fill": {"role": "textbox", "name": "Display name", "text": "Ann"}},
+  {"click": {"role": "button", "name": "Save"}},
+  {"assert": {"text": "Saved"}}
+]}
+```
+
+- `click`、`fill`、`assert` 會等元素出現最多 5 秒，用 `timeout_ms` 可以等更久。按下後要更久才會出現的結果，例如報表產生完成，agent 會加一步 `{"wait_for": {"text": "Report ready", "timeout_ms": 60000}}`。
+- 等完仍找不到元素或有多個符合、頁面跳到 run 沒列出的網站、assert 不成立時，run 停在 checkpoint，並附上當下頁面的 snapshot。
+- agent 標了 `"ask": true` 的步驟會先等你核准。工具說明要求 agent 把送出、付款、刪除或對外發布的步驟都標上；`APPROVAL_REQUIRED` 則不論 agent 有沒有標，都讓點擊或填寫等你核准。
+- 登入頁、captcha 或 `handoff` 步驟會交給你：卡片寫著 agent 需要你做什麼。接手、做完、交還，或按 Done；按「I will not」則告訴 agent 停下。agent 用 `browser_wait` 等待。
+- 用同一個 `run_id` 重送同樣的步驟時，已經做過的動作會跳過，所以續跑不會重複儲存或送出。
 
 ### Browser API
 

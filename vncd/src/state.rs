@@ -169,6 +169,8 @@ pub struct AppState {
     pub browser: Arc<crate::browser::Browser>,
     /// Browser snapshots and their refs.
     pub snapshots: crate::snapshot::Snapshots,
+    /// Steps the agent waits for the person to do.
+    pub handoffs: crate::runs::Handoffs,
 }
 
 #[derive(Debug, serde::Serialize, PartialEq)]
@@ -206,6 +208,8 @@ pub struct StateData {
     pub agent_action: Option<AgentAction>,
     /// Calls waiting for the person's approval.
     pub approvals: Vec<crate::approvals::Approval>,
+    /// Steps the agent waits for the person to do.
+    pub handoffs: Vec<crate::runs::Handoff>,
 }
 
 pub enum ResetOutcome {
@@ -266,6 +270,7 @@ impl AppState {
                 approvals: Default::default(),
                 browser,
                 snapshots: Default::default(),
+                handoffs: Default::default(),
             }
         })
     }
@@ -364,6 +369,7 @@ impl AppState {
             recording: self.recorder.recording(),
             agent_action: self.activity.last(),
             approvals: self.approvals.pending(crate::record::now_ms()),
+            handoffs: self.handoffs.waiting(),
         }
     }
 
@@ -503,6 +509,9 @@ impl AppState {
             info!("the desktop is now controlled by the {}", by.as_str());
             self.observations.invalidate();
             self.snapshots.invalidate();
+            if by == By::Agent {
+                self.handoffs.handed_back();
+            }
             self.notify();
         }
         true
