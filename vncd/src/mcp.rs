@@ -376,6 +376,18 @@ fn pending_answer(a: &crate::approvals::Approval) -> Value {
     })
 }
 
+/// The name of the control a `browser_click_ref` call aims at, when it
+/// looks destructive.
+fn destructive_target(state: &AppState, tool: &str, args: &Value) -> Option<String> {
+    if tool != "browser_click_ref" {
+        return None;
+    }
+    let name = state
+        .snapshots
+        .name_of(args["snapshot_id"].as_str(), args["ref"].as_str()?)?;
+    crate::approvals::looks_destructive(&name).then_some(name)
+}
+
 /// `None` lets the call run; otherwise the answer that stops it.
 async fn approval_gate(
     state: &Arc<AppState>,
@@ -409,10 +421,12 @@ async fn approval_gate(
         }
         return None;
     }
-    if !state.cfg.approval_required.contains(tool) {
-        return None;
-    }
-    let reason = format!("APPROVAL_REQUIRED names {tool}");
+    let reason = if state.cfg.approval_required.contains(tool) {
+        format!("APPROVAL_REQUIRED names {tool}")
+    } else {
+        let name = destructive_target(state, tool, args)?;
+        format!("the click aims at \"{name}\", which looks destructive")
+    };
     Some(match ask_approval(state, tool, args, reason, agent).await {
         Ok(a) => pending_answer(&a),
         Err(e) => tool_error(e),

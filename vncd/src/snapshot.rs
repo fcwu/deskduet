@@ -260,6 +260,30 @@ impl Snapshots {
         self.0.lock().unwrap().epoch += 1;
     }
 
+    /// The name of the element `r` points at, when the ref is usable.
+    pub fn name_of(&self, snapshot: Option<&str>, r: &str) -> Option<String> {
+        self.find(snapshot, r).ok().map(|(_, t)| t.name)
+    }
+
+    /// Keep a snapshot of page `page` with refs of (ref, role, name).
+    #[cfg(test)]
+    pub fn remember(&self, page: &str, refs: &[(&str, &str, &str)]) -> String {
+        let refs = refs
+            .iter()
+            .enumerate()
+            .map(|(i, (k, role, name))| {
+                let r = Ref {
+                    target: page.into(),
+                    backend: i as i64,
+                    role: (*role).into(),
+                    name: (*name).into(),
+                };
+                ((*k).to_string(), r)
+            })
+            .collect();
+        self.keep(page.into(), refs, HashMap::new())
+    }
+
     /// The snapshot and target of `r`, from `snapshot` or the latest.
     fn find(&self, snapshot: Option<&str>, r: &str) -> Result<(std::sync::Arc<Snap>, Ref), String> {
         let inner = self.0.lock().unwrap();

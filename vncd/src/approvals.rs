@@ -38,6 +38,35 @@ pub const TOOLS: [&str; 11] = [
     "browser_fill_ref",
 ];
 
+/// Words in the name of a control that changes something hard to undo.
+/// A click on one waits for the person even when no policy asks.
+const DESTRUCTIVE: &[&str] = &[
+    "delete",
+    "remove",
+    "pay",
+    "purchase",
+    "buy",
+    "place order",
+    "confirm order",
+    "checkout",
+    "transfer",
+    "send money",
+    "unsubscribe",
+    "close account",
+    "刪除",
+    "移除",
+    "付款",
+    "購買",
+    "結帳",
+    "轉帳",
+];
+
+/// Whether a control's name holds one of the destructive words, ignoring case.
+pub fn looks_destructive(name: &str) -> bool {
+    let n = name.to_lowercase();
+    DESTRUCTIVE.iter().any(|d| n.contains(d))
+}
+
 /// Parse `APPROVAL_REQUIRED`: tool names separated by commas.
 pub fn parse_policy(s: &str) -> Result<BTreeSet<String>> {
     let mut out = BTreeSet::new();
@@ -326,6 +355,14 @@ mod tests {
             note: None,
             agent: None,
         }
+    }
+
+    #[test]
+    fn destructive_names() {
+        assert!(looks_destructive("Delete repository"));
+        assert!(looks_destructive("Place order"));
+        assert!(looks_destructive("確認付款"));
+        assert!(!looks_destructive("Continue"));
     }
 
     #[test]

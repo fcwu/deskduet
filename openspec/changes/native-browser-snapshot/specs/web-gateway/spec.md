@@ -12,6 +12,12 @@ The MCP endpoint SHALL offer `browser_snapshot`, which SHALL return the accessib
 
 Both SHALL be side-effect tools: written to the action journal, accepting idempotency keys, refused while taken over, allowed in `APPROVAL_REQUIRED`, and shown in the activity log. Agent tokens SHALL need `browser:observe` for `browser_snapshot` and `browser:act` for the other two.
 
+A `browser_click_ref` call SHALL wait for the person's approval, as when `APPROVAL_REQUIRED` names it, when the name of the element it aims at contains one of these words, ignoring case: delete, remove, pay, purchase, buy, place order, confirm order, checkout, transfer, send money, unsubscribe, close account, 刪除, 移除, 付款, 購買, 結帳, 轉帳. The approval's reason SHALL name the element.
+
+#### Scenario: Destructive control
+- **WHEN** `APPROVAL_REQUIRED` is empty and the agent clicks the ref of a button named "Delete report"
+- **THEN** nothing is clicked, the call returns a pending approval whose reason names "Delete report", and the same call with that approval, once approved, clicks it
+
 #### Scenario: Ref from an older snapshot
 - **WHEN** the agent takes two snapshots of a tab and clicks a ref with the first one's id
 - **THEN** the click is refused and nothing is clicked
