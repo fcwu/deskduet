@@ -365,7 +365,7 @@ fn app_with_vnc(
     auth: Option<Arc<Auth>>,
     vnc_port: u16,
 ) -> axum::routing::RouterIntoService<Body> {
-    let browser = Browser::new(&state.cfg);
+    let browser = state.browser.clone();
     app_with(state, auth, vnc_port, browser)
 }
 
@@ -4150,6 +4150,9 @@ mod tests {
                 "write_file",
                 "clipboard_get",
                 "clipboard_set",
+                "browser_snapshot",
+                "browser_click_ref",
+                "browser_fill_ref",
                 "actions",
                 "request_approval",
                 "wait_approval",

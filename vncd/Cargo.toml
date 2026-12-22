@@ -25,6 +25,8 @@ shell-words = "1"
 subtle = "2"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time", "signal", "sync", "io-util", "fs"] }
 tokio-util = { version = "0.7", features = ["io"] }
+# Already in the tree through axum's WebSockets; used as a DevTools client.
+tokio-tungstenite = { version = "0.29", default-features = false, features = ["connect"] }
 tower = { version = "0.5", features = ["util", "make"] }
 tower-http = { version = "0.6", features = ["fs", "set-header"] }
 tracing = "0.1"

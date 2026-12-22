@@ -24,6 +24,7 @@ mod rfb;
 mod rfbclient;
 mod settle;
 mod setup;
+mod snapshot;
 mod state;
 mod supervisor;
 mod tokens;

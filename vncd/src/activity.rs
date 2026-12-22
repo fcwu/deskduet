@@ -116,6 +116,8 @@ pub fn tool_words(name: &str, args: &serde_json::Value) -> Option<String> {
     match name {
         "exec" => Some("Ran a command".into()),
         "clipboard_set" => Some("Set the clipboard".into()),
+        "browser_click_ref" => Some("Clicked in the browser".into()),
+        "browser_fill_ref" => Some("Filled a field in the browser".into()),
         "write_file" => {
             let path = args.get("path").and_then(|p| p.as_str()).unwrap_or("");
             let file = path.trim_end_matches('/').rsplit('/').next().unwrap_or("");
