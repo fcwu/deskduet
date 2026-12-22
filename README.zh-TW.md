@@ -584,6 +584,10 @@ docker run -p 6080:80 -e WEB_PASSWORD=secret \
 2. `docker pull` 回 `manifest unknown`：tag 前面加 release 版本，例如 `7.0.0-ubuntu-26.04-xfce4`。
 3. 登入時自動執行程式：放 `.desktop` 檔到桌面使用者的 `~/.config/autostart`，或用 [額外程式](#額外程式)。
 
+## 參與開發
+
+建置與測試方式見 [DEVELOPMENT.md](DEVELOPMENT.md)。要在執行中的容器驗證改動，照 [`skills/verify-deskduet`](skills/verify-deskduet/SKILL.md) 和 [`docs/feature-map`](docs/feature-map/README.md) 裡對應的功能檔操作。PR 若改到使用者或 agent 看得到、呼叫得到的東西，例如頁面、環境變數、endpoint 或 MCP tool，同一個 PR 也要更新對應的功能檔。
+
 ## 授權
 
 見 LICENSE 檔。

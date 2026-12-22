@@ -590,6 +590,10 @@ On `docker stop`, `vncd` closes Chromium through the DevTools protocol so it wri
 2. `docker pull` reports `manifest unknown`: add a release version to the tag, e.g. `7.0.0-ubuntu-26.04-xfce4`.
 3. Run a program at login: put a `.desktop` file in `~/.config/autostart` of the desktop user, or use an [extra program](#extra-programs).
 
+## Contributing
+
+See [DEVELOPMENT.md](DEVELOPMENT.md) to build and test. To check a change in a running container, follow [`skills/verify-deskduet`](skills/verify-deskduet/SKILL.md) and the area files in [`docs/feature-map`](docs/feature-map/README.md). A pull request that changes something a person or an agent can see or call, such as the page, an environment variable, an endpoint or an MCP tool, updates the matching feature file too.
+
 ## License
 
 See the LICENSE file for details.
