@@ -167,6 +167,8 @@ pub struct AppState {
     pub approvals: crate::approvals::Approvals,
     /// Chromium, started on demand for the Browser API and snapshots.
     pub browser: Arc<crate::browser::Browser>,
+    /// Named browser profiles, each its own Chromium.
+    pub profiles: std::collections::BTreeMap<String, Arc<crate::browser::Browser>>,
     /// Browser snapshots and their refs.
     pub snapshots: crate::snapshot::Snapshots,
     /// Steps the agent waits for the person to do.
@@ -242,6 +244,19 @@ impl AppState {
         let journal = crate::journal::Journal::open(&cfg.state_dir);
         let tokens = Arc::new(crate::tokens::Tokens::open(&cfg.state_dir));
         let browser = crate::browser::Browser::new(&cfg);
+        let profiles = cfg
+            .browser_profiles
+            .iter()
+            .enumerate()
+            .map(|(i, name)| {
+                let port = crate::programs::PROFILE_PORT_BASE + i as u16;
+                let spec = crate::programs::browser_profile(&cfg, name, port);
+                (
+                    name.clone(),
+                    crate::browser::Browser::with_launch(port, spec),
+                )
+            })
+            .collect();
         Arc::new_cyclic(|me: &std::sync::Weak<Self>| {
             let recorder = Recorder::new(cfg.record.clone(), agent.clone());
             let control = (cfg.mode == Mode::Agent).then(Control::default);
@@ -273,6 +288,7 @@ impl AppState {
                 tokens,
                 approvals: Default::default(),
                 browser,
+                profiles,
                 snapshots: Default::default(),
                 handoffs: Default::default(),
                 tasks: Default::default(),

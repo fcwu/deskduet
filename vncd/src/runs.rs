@@ -363,6 +363,8 @@ pub struct Run<'a> {
     pub steps: Vec<Value>,
     pub from: usize,
     pub page: Option<String>,
+    /// The DevTools port of the browser the run's tab is in.
+    pub port: u16,
     pub approval_id: Option<String>,
     pub agent: Option<&'a str>,
 }
@@ -375,7 +377,7 @@ enum Stop {
 
 impl Run<'_> {
     fn port(&self) -> u16 {
-        self.state.browser.port()
+        self.port
     }
 
     async fn page(&self) -> Result<crate::snapshot::Page, String> {

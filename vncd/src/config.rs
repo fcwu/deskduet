@@ -138,6 +138,9 @@ pub struct Config {
     /// `OBSERVATION_CHECK`: whether input is checked against the screen
     /// the agent saw; `implicit` with `MODE=agent`, else `off`.
     pub observation_check: crate::observe::Check,
+    /// `BROWSER_PROFILES`: names of browser profiles agents can open tasks
+    /// in, each its own Chromium with its own sign-ins.
+    pub browser_profiles: Vec<String>,
     /// `APPROVAL_REQUIRED`: tools whose every call waits for the person.
     pub approval_required: std::collections::BTreeSet<String>,
     /// The top bar's items for every page, `none` for no bar and no dock,
@@ -258,6 +261,10 @@ impl Config {
                 None if mode == crate::control::Mode::Agent => crate::observe::Check::Implicit,
                 None => crate::observe::Check::Off,
             },
+            browser_profiles: match get("BROWSER_PROFILES") {
+                Some(v) => parse_profiles(&v)?,
+                None => Vec::new(),
+            },
             approval_required: match get("APPROVAL_REQUIRED") {
                 Some(v) => crate::approvals::parse_policy(&v)?,
                 None => Default::default(),
@@ -370,8 +377,47 @@ fn find_in_path(path: &str, name: &str) -> Option<PathBuf> {
     })
 }
 
+/// Most named browser profiles: each is a Chromium of its own.
+pub const MAX_PROFILES: usize = 8;
+
+/// `BROWSER_PROFILES`: comma-separated names of lowercase letters, digits
+/// and `-`, up to 32 characters each.
+fn parse_profiles(v: &str) -> Result<Vec<String>> {
+    let mut out: Vec<String> = Vec::new();
+    for n in v.split(',').map(str::trim).filter(|n| !n.is_empty()) {
+        let ok = n.len() <= 32
+            && n.starts_with(|c: char| c.is_ascii_lowercase() || c.is_ascii_digit())
+            && n.chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
+        if !ok {
+            bail!(
+                "BROWSER_PROFILES: {n:?} is not a profile name; use lowercase letters, digits and -"
+            );
+        }
+        if !out.iter().any(|o| o == n) {
+            out.push(n.to_string());
+        }
+    }
+    if out.len() > MAX_PROFILES {
+        bail!("BROWSER_PROFILES: at most {MAX_PROFILES} profiles");
+    }
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn browser_profiles_are_checked() {
+        assert_eq!(
+            super::parse_profiles(" work, personal ,work,").unwrap(),
+            vec!["work".to_string(), "personal".to_string()]
+        );
+        assert!(super::parse_profiles("Work").is_err());
+        assert!(super::parse_profiles("../x").is_err());
+        assert!(super::parse_profiles("-x").is_err());
+        assert!(super::parse_profiles("a,b,c,d,e,f,g,h,i").is_err());
+    }
+
     use super::*;
     use std::collections::HashMap;
 

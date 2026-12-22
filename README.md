@@ -111,6 +111,7 @@ docker run -d -p 6080:80 \
 | `MODE` | `person` | `agent` for a desktop an AI agent drives while you watch: take over and hand back, a top bar, agent input recorded; see [A desktop for a person or for an agent](#a-desktop-for-a-person-or-for-an-agent) |
 | `AGENT_API` | `true` | `false` turns off the screenshot, input, MCP and browser endpoints for AI agents; see [Agent API and MCP](#agent-api-and-mcp) |
 | `OBSERVATION_CHECK` | `implicit` with `MODE=agent`, else `off` | Refuse input aimed at a screen that changed since the agent's screenshot: `implicit`, `strict` (also refuse input before any screenshot) or `off`; see [Input aimed at an old screen](#input-aimed-at-an-old-screen) |
+| `BROWSER_PROFILES` | Names of browser profiles agents can open tasks in, separated by commas, such as `work,shop`: lowercase letters, digits and `-`, at most 8. Each is its own Chromium that keeps its sign-ins in `~/.config/deskduet/profiles/<name>`. Default none |
 | `APPROVAL_REQUIRED` | Tools whose every agent call waits for the person's approval: any of `click`, `move`, `drag`, `scroll`, `key`, `type`, `exec`, `write_file`, `clipboard_set`, `browser_click_ref`, `browser_fill_ref`, separated by commas. Default none |
 | `VNCD_STATE_DIR` | `/var/lib/deskduet` | Where vncd keeps the action journal; see [Retries and cut-off actions](#retries-and-cut-off-actions) |
 | `TOP_BAR` | `control,recording,activity` with `MODE=agent` | Show the top bar instead of the dock on every page, e.g. `activity,logout`, `all` or `none`; see [Top bar](#top-bar) |
@@ -316,6 +317,7 @@ The web password opens everything: the page, every MCP tool, `exec`, files and C
 | `desktop:act` | Mouse and keyboard on the desktop, typing into a terminal included | `click`, `move`, `drag`, `scroll`, `key`, `type`, `resolve_action` | yes |
 | `browser:observe` | Read web pages as accessibility snapshots | `browser_snapshot`, `browser_wait` |  |
 | `browser:act` | Act on web pages through snapshot refs | `browser_click_ref`, `browser_fill_ref`, `browser_run`, `browser_task_start`, `browser_task_stop` |  |
+| `browser:profiles` | Browser tasks in the profiles `BROWSER_PROFILES` names, with their sign-ins; needs `browser:act` too | — |  |
 | `browser:cdp` | The Browser API at `/api/browser`: all of Chromium, its cookies and saved passwords included | — | yes |
 | `exec` | Commands as the desktop user | `exec` | yes |
 | `file:read` | Read files in the home | `read_file` |  |
@@ -524,6 +526,8 @@ An agent can open its own tab with `browser_task_start` and pass the task id to 
 - `shared_profile` uses the browser's own profile: the task can use every site you are signed in to there.
 
 Neither is a sandbox. Both run in the same Chromium as your own browsing, and a page in either can do whatever a web page can.
+
+For sites an agent should use signed in, set `BROWSER_PROFILES`, such as `BROWSER_PROFILES=work`. A task started with `"profile": "work"` opens in that profile's own Chromium window, whose sign-ins stay between tasks and restarts; mount `~/.config/deskduet/profiles` to keep them across containers. Sign in once yourself: when a run reaches a sign-in page it hands the step to you, and the next tasks find you signed in. Agent tokens need the `browser:profiles` scope for these tasks.
 
 Open tasks are listed in the dock. Take over pauses one task while the others go on, Hand back resumes it, and Stop closes its tabs.
 

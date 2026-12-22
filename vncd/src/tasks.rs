@@ -22,6 +22,8 @@ const MAX_NAME: usize = 80;
 pub enum Isolation {
     SharedProfile,
     IsolatedContext,
+    /// A tab in a named profile's own Chromium.
+    NamedProfile,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -41,11 +43,23 @@ pub struct Task {
     pub isolation: Isolation,
     #[serde(skip)]
     pub context: Option<String>,
+    /// The named profile whose Chromium holds the tabs.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub profile: Option<String>,
     pub pages: Vec<String>,
     pub status: Status,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub agent: Option<String>,
     pub created_ms: u64,
+}
+
+/// Where a new task's tab was opened.
+pub struct Opened {
+    pub isolation: Isolation,
+    /// The browser context made for an isolated task.
+    pub context: Option<String>,
+    pub profile: Option<String>,
+    pub page: String,
 }
 
 #[derive(Default)]
@@ -83,23 +97,16 @@ impl Tasks {
         Ok(())
     }
 
-    pub fn add(
-        &self,
-        name: &str,
-        isolation: Isolation,
-        context: Option<String>,
-        page: String,
-        agent: Option<&str>,
-        now_ms: u64,
-    ) -> Task {
+    pub fn add(&self, name: &str, opened: Opened, agent: Option<&str>, now_ms: u64) -> Task {
         let mut inner = self.0.lock().unwrap();
         inner.next += 1;
         let t = Task {
             id: format!("{TASK_PREFIX}{}", inner.next),
             name: name.chars().take(MAX_NAME).collect(),
-            isolation,
-            context,
-            pages: vec![page],
+            isolation: opened.isolation,
+            context: opened.context,
+            profile: opened.profile,
+            pages: vec![opened.page],
             status: Status::Active,
             agent: agent.map(String::from),
             created_ms: now_ms,
@@ -114,6 +121,16 @@ impl Tasks {
             }
         }
         t
+    }
+
+    /// The named profile of task `id`: `None` for an unknown task.
+    pub fn profile_of(&self, id: &str) -> Option<Option<String>> {
+        let inner = self.0.lock().unwrap();
+        inner
+            .list
+            .iter()
+            .find(|t| t.id == id)
+            .map(|t| t.profile.clone())
     }
 
     /// Tasks that are not stopped, for the page.
@@ -224,6 +241,15 @@ impl Tasks {
 mod tests {
     use super::*;
 
+    fn opened(isolation: Isolation, context: Option<String>, page: String) -> Opened {
+        Opened {
+            isolation,
+            context,
+            profile: None,
+            page,
+        }
+    }
+
     fn open(v: &[&str]) -> Vec<String> {
         v.iter().map(|s| s.to_string()).collect()
     }
@@ -233,17 +259,13 @@ mod tests {
         let ts = Tasks::default();
         let a = ts.add(
             "mail",
-            Isolation::IsolatedContext,
-            Some("c1".into()),
-            "P1".into(),
+            opened(Isolation::IsolatedContext, Some("c1".into()), "P1".into()),
             None,
             1,
         );
         let b = ts.add(
             "shop",
-            Isolation::SharedProfile,
-            None,
-            "P2".into(),
+            opened(Isolation::SharedProfile, None, "P2".into()),
             Some("bot"),
             2,
         );
@@ -280,10 +302,17 @@ mod tests {
         assert_eq!(ts.resolve(None, Some("P1"), &all), Ok(Some("P1".into())));
         assert!(ts.act(&a.id, Action::HandBack).is_err());
         assert_eq!(ts.open().len(), 1);
+        assert_eq!(ts.profile_of(&b.id), Some(None));
+        assert_eq!(ts.profile_of("tsk_99"), None);
         // A task whose tab was closed says so.
         assert!(ts.resolve(Some(&b.id), None, &open(&["P0"])).is_err());
         // With every tab held, a call without a task is refused.
-        let c = ts.add("x", Isolation::SharedProfile, None, "P0".into(), None, 3);
+        let c = ts.add(
+            "x",
+            opened(Isolation::SharedProfile, None, "P0".into()),
+            None,
+            3,
+        );
         assert!(ts.resolve(None, None, &open(&["P0"])).is_err());
         assert_eq!(ts.resolve(None, None, &[]), Ok(None));
         let _ = c;
@@ -296,9 +325,7 @@ mod tests {
             assert!(ts.check_room().is_ok());
             ts.add(
                 "t",
-                Isolation::SharedProfile,
-                None,
-                format!("P{i}"),
+                opened(Isolation::SharedProfile, None, format!("P{i}")),
                 None,
                 0,
             );

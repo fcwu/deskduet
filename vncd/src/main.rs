@@ -266,6 +266,14 @@ async fn serve(cfg: Config, password_file: Option<std::path::PathBuf>) -> Result
     if cfg.agent_api && browser::close(browser::CDP_PORT, browser::CLOSE_TIMEOUT).await {
         info!("Chromium closed");
     }
+    // Named profiles write sign-ins to disk only now and then: closing
+    // them saves the latest.
+    let closing = state.profiles.iter().map(|(name, b)| async move {
+        if browser::close(b.port(), browser::CLOSE_TIMEOUT).await {
+            info!("Chromium of profile {name} closed");
+        }
+    });
+    futures_util::future::join_all(closing).await;
     tokio::time::timeout(Duration::from_secs(20), sup.stop_all())
         .await
         .ok();

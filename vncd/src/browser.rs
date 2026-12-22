@@ -64,6 +64,11 @@ impl Browser {
         })
     }
 
+    /// A browser on `port` that `spec` starts.
+    pub fn with_launch(port: u16, spec: ProgramSpec) -> Arc<Self> {
+        Self::with(port, Some(spec), START_TIMEOUT)
+    }
+
     pub fn port(&self) -> u16 {
         self.port
     }

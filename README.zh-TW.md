@@ -105,6 +105,7 @@ docker run -d -p 6080:80 \
 | `MODE` | `person` | 設 `agent` 給 AI agent 操作、你在旁邊看的桌面：可接手與交還、顯示頂端列、記錄 agent 的輸入；見[給人用或給 agent 用的桌面](#給人用或給-agent-用的桌面) |
 | `AGENT_API` | `true` | 設 `false` 關閉給 AI agent 用的截圖、輸入、MCP 和瀏覽器 endpoint；見 [Agent API 與 MCP](#agent-api-與-mcp) |
 | `OBSERVATION_CHECK` | `MODE=agent` 時為 `implicit`，否則 `off` | 拒絕瞄準舊畫面的輸入：`implicit`、`strict`（第一張截圖前的輸入也拒絕）或 `off`；見[瞄準舊畫面的輸入](#瞄準舊畫面的輸入) |
+| `BROWSER_PROFILES` | agent 可以開 task 的瀏覽器 profile 名稱，以逗號分隔，例如 `work,shop`：小寫字母、數字與 `-`，最多 8 個。每個 profile 是一個獨立的 Chromium，登入狀態存在 `~/.config/deskduet/profiles/<name>`。預設沒有 |
 | `APPROVAL_REQUIRED` | agent 每次呼叫都要等人核准的工具：`click`、`move`、`drag`、`scroll`、`key`、`type`、`exec`、`write_file`、`clipboard_set`、`browser_click_ref`、`browser_fill_ref`，以逗號分隔。預設不需要 |
 | `VNCD_STATE_DIR` | `/var/lib/deskduet` | vncd 存放 action journal 的目錄；見[重試與中斷的動作](#重試與中斷的動作) |
 | `TOP_BAR` | `MODE=agent` 時為 `control,recording,activity` | 每個頁面都用頂端列取代 dock，例如 `activity,logout`、`all` 或 `none`；見[頂端列](#頂端列) |
@@ -310,6 +311,7 @@ agent 用 agent token 時，核准才擋得住 agent 自己核准自己。用網
 | `desktop:act` | 桌面上的滑鼠與鍵盤，包括在 terminal 打字 | `click`、`move`、`drag`、`scroll`、`key`、`type`、`resolve_action` | 是 |
 | `browser:observe` | 以 accessibility snapshot 讀網頁 | `browser_snapshot`、`browser_wait` |  |
 | `browser:act` | 透過 snapshot ref 操作網頁 | `browser_click_ref`、`browser_fill_ref`、`browser_run`、`browser_task_start`、`browser_task_stop` |  |
+| `browser:profiles` | 在 `BROWSER_PROFILES` 列出的 profile 裡開 browser task，包含其登入狀態；也需要 `browser:act` | — |  |
 | `browser:cdp` | `/api/browser` 的 Browser API：整個 Chromium，包括 cookie 與儲存的密碼 | — | 是 |
 | `exec` | 以桌面使用者身分執行指令 | `exec` | 是 |
 | `file:read` | 讀 home 裡的檔案 | `read_file` |  |
@@ -518,6 +520,8 @@ agent 可以用 `browser_task_start` 開自己的分頁，並把 task id 傳給 
 - `shared_profile` 使用瀏覽器本身的 profile：你在那裡登入過的網站，task 都能用。
 
 兩者都不是沙箱。它們和你自己的瀏覽跑在同一個 Chromium 裡，頁面能做的事情跟一般網頁一樣。
+
+要讓 agent 以登入狀態使用某些網站，請設定 `BROWSER_PROFILES`，例如 `BROWSER_PROFILES=work`。以 `"profile": "work"` 開的 task 會在該 profile 自己的 Chromium 視窗中開啟，登入狀態在 task 之間與重新啟動後都會保留；把 `~/.config/deskduet/profiles` 掛成 volume，換容器也能保留。第一次由你自己登入：run 遇到登入頁時會把那一步交給你，之後的 task 就是已登入狀態。agent token 需要 `browser:profiles` scope 才能開這種 task。
 
 開著的 task 會列在 dock 裡。Take over 只暫停那一個 task，其他照常進行；Hand back 讓它繼續；Stop 會關掉它的分頁。
 
