@@ -4,7 +4,8 @@
 - [x] 1.2 `browser_task_start` and `browser_task_stop` over CDP: new browser context or shared profile tab; close tabs and dispose the context
 - [x] 1.3 `task` on `browser_snapshot`, `browser_click_ref`, `browser_fill_ref`, `browser_run`; calls without it skip held tabs
 - [x] 1.4 `POST /api/tasks/{id}` for the person; open tasks in `/api/state`
-- [x] 1.5 `cargo fmt`, `clippy -D warnings`, `cargo test`
+- [x] 1.5 `browser_task_start`, `actions`, `resolve_action` and `wait_approval` accept `note`, which every tool's schema offers
+- [x] 1.6 `cargo fmt`, `clippy -D warnings`, `cargo test`
 
 ## 2. Web client
 

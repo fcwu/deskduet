@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: Browser task spaces
-The MCP endpoint SHALL offer `browser_task_start` with a `name`, an `isolation` of `isolated_context` (the default) or `shared_profile`, and a `url`. It SHALL open a tab at the URL, in a new browser context for `isolated_context`, and return a task id that holds the tab. At most 16 tasks SHALL be open at once.
+The MCP endpoint SHALL offer `browser_task_start` with a `name`, an `isolation` of `isolated_context` (the default) or `shared_profile`, and a `url`, and SHALL accept the `note` every tool's schema offers. It SHALL open a tab at the URL, in a new browser context for `isolated_context`, and return a task id that holds the tab. At most 16 tasks SHALL be open at once.
 
 `browser_snapshot`, `browser_click_ref`, `browser_fill_ref` and `browser_run` SHALL take an optional `task`. With it they SHALL act only on that task's open tabs, the newest when no tab is named, and refuse a tab or a snapshot of another tab. Without it they SHALL refuse a tab an open task holds and, when no tab is named, use the most recently used tab no task holds.
 

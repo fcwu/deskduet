@@ -17,6 +17,7 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use tokio::sync::watch;
 
+use crate::approvals::looks_destructive;
 use crate::mcp::InputGate;
 use crate::state::AppState;
 
@@ -25,29 +26,6 @@ const KEEP: usize = 32;
 pub const MAX_STEPS: usize = 50;
 const WAIT_DEFAULT_MS: u64 = 10_000;
 const LOAD_WAIT: Duration = Duration::from_secs(20);
-
-/// Names of steps that change something and so need care: they ask the
-/// person before they run.
-const DESTRUCTIVE: &[&str] = &[
-    "delete",
-    "remove",
-    "pay",
-    "purchase",
-    "buy",
-    "place order",
-    "confirm order",
-    "checkout",
-    "transfer",
-    "send money",
-    "unsubscribe",
-    "close account",
-    "刪除",
-    "移除",
-    "付款",
-    "購買",
-    "結帳",
-    "轉帳",
-];
 
 const CAPTCHA: &[&str] = &["captcha", "i'm not a robot", "verify you are human"];
 
@@ -288,11 +266,6 @@ fn origin(url: &str) -> String {
     }
 }
 
-fn looks_destructive(name: &str) -> bool {
-    let n = name.to_lowercase();
-    DESTRUCTIVE.iter().any(|d| n.contains(d))
-}
-
 /// What a step aims at: role, when given, and name.
 fn target(spec: &Value) -> Result<(Option<String>, String), String> {
     let name = spec["name"]
@@ -410,6 +383,11 @@ impl Run<'_> {
     async fn steps_from(&mut self, step: &mut usize, extracted: &mut Vec<Value>) -> Option<Stop> {
         let start = match self.page().await {
             Ok(p) => p,
+            // A run that names no tab starts in a new one when none is open.
+            Err(_) if self.page.is_none() => match crate::snapshot::open_tab(self.port()).await {
+                Ok(p) => p,
+                Err(e) => return Some(Stop::At(Status::Failed, format!("{e:#}"))),
+            },
             Err(e) => return Some(Stop::At(Status::Failed, e)),
         };
         self.page = Some(start.id.clone());
@@ -763,13 +741,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn origins_and_destructive_names() {
+    fn origins() {
         assert_eq!(origin("https://a.example.com/x?y"), "https://a.example.com");
         assert_eq!(origin("http://localhost:8000"), "http://localhost:8000");
-        assert!(looks_destructive("Delete repository"));
-        assert!(looks_destructive("Place order"));
-        assert!(looks_destructive("確認付款"));
-        assert!(!looks_destructive("Continue"));
     }
 
     #[test]
