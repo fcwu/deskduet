@@ -763,7 +763,7 @@ The dock SHALL have an "Activity" control that opens a popover with the recorded
 - **THEN** nothing is recorded and `config.topBar` is `none`
 
 ### Requirement: Control state
-In `MODE=agent` vncd SHALL hold one control state in memory, `agent` or `person`, and SHALL start as `agent`. In `MODE=person` there SHALL be no control state: `/api/control` SHALL answer 404, `data.control` SHALL be `null`, and agent input SHALL never be refused for it. While it is `person`, `POST /api/input`, `POST /api/type` without `X-Vncd-Client: page`, and the MCP tools `click`, `move`, `drag`, `scroll`, `key`, `type`, `exec`, `write_file` and `clipboard_set` SHALL do nothing; the HTTP endpoints SHALL answer `423` with `{"code":423,"errorMessage":"Taken over by the user"}` and the MCP tools SHALL return a result with `isError: true` whose text starts with `Taken over by the user`. `/api/screenshot`, `/api/wait`, `/api/windows` and the MCP tools that only read SHALL keep working. The Browser API under `/api/browser` SHALL NOT be refused for it.
+In `MODE=agent` vncd SHALL hold one control state in memory, `agent` or `person`, and SHALL start as `agent`. In `MODE=person` there SHALL be no control state: `/api/control` SHALL answer 404, `data.control` SHALL be `null`, and agent input SHALL never be refused for it. While it is `person`, `POST /api/input`, `POST /api/type` without `X-Vncd-Client: page`, and the MCP tools `click`, `move`, `drag`, `scroll`, `key`, `type`, `exec`, `write_file` and `clipboard_set` SHALL do nothing; the HTTP endpoints SHALL answer `423` with `{"code":423,"errorMessage":"Taken over by the user"}` and the MCP tools SHALL return a result with `isError: true` whose text starts with `Taken over by the user`. `/api/screenshot`, `/api/wait`, `/api/windows` and the MCP tools that only read SHALL keep working. The Browser API and commands that `exec` is running SHALL be stopped as the requirement "Take over stops every path" says.
 
 In `MODE=agent`, `GET /api/control` SHALL answer `{"code":200,"data":{"by":B}}`. `PUT /api/control` with `{"by":"person"}` or `{"by":"agent"}` SHALL set the state and answer the same. Both SHALL be served whether or not `AGENT_API` is enabled and SHALL be subject to the web password and `RELATIVE_URL_ROOT`. `PUT` SHALL refuse with 403 a request whose `Sec-Fetch-Site` is neither `same-origin` nor `none`, with 415 a body that is not `application/json`, and with 400 a body without a known `by`. No MCP tool SHALL read or change the state. `GET /api/state` SHALL carry `data.control` (`agent` or `person`), and a change SHALL end a waiting long poll.
 
@@ -784,8 +784,8 @@ In `MODE=agent`, `GET /api/control` SHALL answer `{"code":200,"data":{"by":B}}`.
 - **THEN** the result has `isError: true` with text starting `Taken over by the user`, and nothing runs
 
 #### Scenario: Browser API while taken over
-- **WHEN** the state is `person` and an agent uses the Browser API
-- **THEN** the request is served as usual
+- **WHEN** the state is `person` and an agent requests `/api/browser/json/version`
+- **THEN** the response is 423 with `Taken over by the user`
 
 #### Scenario: Handed back
 - **WHEN** the page sends `PUT /api/control {"by":"agent"}` and the agent posts the click again
@@ -942,3 +942,269 @@ The Activity panel SHALL label its recording choices Off, Agent and All, where A
 #### Scenario: Wrong use
 - **WHEN** an agent waits with `until` `change` and `change_first` true
 - **THEN** the request is refused as a bad request
+
+### Requirement: Take over stops every path
+In `MODE=agent`, while the control state is `person`:
+- requests to the Browser API under `/api/browser`, `/json` and `/devtools`, WebSocket upgrades included, SHALL answer `423` with `{"code":423,"errorMessage":"Taken over by the user"}` and SHALL NOT reach Chromium;
+- every Browser API WebSocket that is open when the state becomes `person` SHALL be closed;
+- a command that the MCP `exec` tool is running when the state becomes `person` SHALL be killed with its process group, and the tool SHALL return a result with `isError: true` whose text starts with `Taken over by the user`, with `structuredContent.taken_over` true and the output captured so far.
+
+No setting SHALL turn this off.
+
+#### Scenario: CDP client cut off
+- **WHEN** a client holds a Browser API WebSocket and the page sends `PUT /api/control {"by":"person"}`
+- **THEN** the WebSocket is closed and a new upgrade answers 423 until the page hands back
+
+#### Scenario: Running command stopped
+- **WHEN** an agent runs `exec` with `sleep 60` and the person takes over after one second
+- **THEN** the command's process group is killed and the tool returns `Taken over by the user` within a few seconds
+
+#### Scenario: Person mode
+- **WHEN** vncd starts with `MODE=person`
+- **THEN** the Browser API is never refused for the control state
+
+### Requirement: Observations
+vncd SHALL keep every screenshot it hands to an agent as an observation: the MCP `screenshot` tool, `GET /api/screenshot` and `wait` with `screenshot: true`. Each observation SHALL get an id `obs_N`, N counting up from 1, and SHALL hold the screen and the active window with its geometry at that moment. vncd SHALL keep the 32 newest. The MCP `screenshot` result SHALL say `observation obs_N` in its text and carry `structuredContent.observation_id`; `GET /api/screenshot` SHALL send it in `X-Observation-Id`; `wait` SHALL carry `observation_id` next to its picture.
+
+#### Scenario: Screenshot id
+- **WHEN** an MCP client calls `screenshot` twice
+- **THEN** the second result carries an `observation_id` greater by one than the first
+
+### Requirement: Observation check
+vncd SHALL read `OBSERVATION_CHECK`: `off`, `implicit` or `strict`, `implicit` when unset with `MODE=agent` and `off` otherwise; any other value SHALL stop vncd with an error naming the variable. `GET /api/state` SHALL report it as `data.config.observationCheck`.
+
+Unless it is `off`, input from the MCP tools `click`, `move`, `drag`, `scroll`, `key` and `type`, and every action list of `POST /api/input` that holds an action other than `wait`, SHALL be bound to an observation: the one its optional `observation_id` names, or else the latest. Before any of the input runs vncd SHALL refuse it when:
+- `observation_id` names no kept observation;
+- the control state changed since the observation;
+- the screen size changed;
+- the active window, or its position or size, differs from the observation's;
+- around any point the input aims at, a 48x48 square centered on the point, the screen differs from the observation by more than the cursor-sized allowance `wait` uses. A drag aims at both ends; a click or scroll without x and y, a key and text aim at no point.
+
+With `strict`, input SHALL also be refused when no screenshot was taken yet. With `implicit` it SHALL run unchecked then.
+
+A refused MCP tool SHALL return a result with `isError: true` whose text starts with `Stale observation`, with `structuredContent` `{"error":"stale_observation","observation_id":ID,"reason":R}`. A refused `POST /api/input` SHALL answer `409` with `{"code":409,"errorMessage":M,"error":"stale_observation","observationId":ID,"reason":R}`. Nothing of the refused input SHALL run.
+
+#### Scenario: Dialog under the click
+- **WHEN** an agent takes a screenshot, a dialog opens where it is about to click, and it clicks there without `observation_id`
+- **THEN** the click is refused as a stale observation naming the screenshot's id and the point, and nothing is clicked
+
+#### Scenario: Change elsewhere
+- **WHEN** the screen changed only far from the point of the next click
+- **THEN** the click runs
+
+#### Scenario: New screenshot
+- **WHEN** a refused agent takes a new screenshot and clicks at the same point
+- **THEN** the click runs
+
+#### Scenario: Hand back
+- **WHEN** an agent took a screenshot, the person took over and handed back, and the agent clicks
+- **THEN** the click is refused as a stale observation
+
+#### Scenario: Strict without a screenshot
+- **WHEN** `OBSERVATION_CHECK=strict` and an agent posts a click to `/api/input` before any screenshot
+- **THEN** the response is 409 and nothing is clicked
+
+#### Scenario: Off
+- **WHEN** `OBSERVATION_CHECK=off`
+- **THEN** input runs whatever changed on the screen
+
+### Requirement: Action journal
+vncd SHALL write every MCP call of `click`, `move`, `drag`, `scroll`, `key`, `type`, `exec`, `write_file` and `clipboard_set`, and every `POST /api/input` accepted by the control state, into an action journal before it runs, with an id `act_N`, the tool (`input` for `POST /api/input`), an MD5 of its arguments without `note`, its observation id if any, and the state `dispatched`. The record SHALL be synced to `journal.jsonl` in `VNCD_STATE_DIR` (default `/var/lib/deskduet`) before the action runs. When it ends the state SHALL become `confirmed` when it succeeded, `failed` when it returned an error, or `uncertain` when an `exec` timed out or was killed for a take over. When vncd starts, records still `dispatched` SHALL become `uncertain`. vncd SHALL keep the 500 newest records; when the directory cannot be written it SHALL keep them in memory and log a warning.
+
+MCP results of these tools SHALL carry `_meta.action_id`; `POST /api/input` answers SHALL carry `actionId`.
+
+#### Scenario: Restart while running
+- **WHEN** an `exec` runs and vncd is restarted before it ends
+- **THEN** after the restart the journal lists it as `uncertain`
+
+### Requirement: Idempotency keys
+The tools of the action journal SHALL accept an optional `idempotency_key` string of 1 to 200 bytes, as `POST /api/input` SHALL in its body. For a key already in the journal with the same tool and arguments:
+- a `confirmed` action SHALL NOT run again; the call SHALL return the first result, with `_meta.replayed` true or `replayed` true, while that result is at most 16 KiB, else a text naming the action;
+- a `failed` action SHALL run again as a new action;
+- a `dispatched`, `uncertain` or `reconciled` action SHALL be refused, an MCP tool error or a `409` with `error` `idempotency`, saying why.
+The same key with other arguments SHALL be refused the same way.
+
+#### Scenario: Retry after a lost answer
+- **WHEN** an agent presses Return with `idempotency_key` `submit-1`, loses the answer and sends the same call again
+- **THEN** Return is pressed once and both calls return `done` with the same `action_id`
+
+#### Scenario: Retry of an uncertain action
+- **WHEN** the action of a key is `uncertain` and the agent sends the call again
+- **THEN** nothing runs and the error says to look at the screen and resolve the action
+
+### Requirement: Reading and resolving the journal
+The MCP tool `actions` SHALL list records newest first, without results, filtered by an optional `state` and limited by `limit` (default 20, at most 500). `GET /api/journal` with the query parameters `state` and `limit` SHALL answer the same as `{"code":200,"data":{"actions":[...]}}`, and `400` for an unknown state. The MCP tool `resolve_action` with `action_id` and `happened` SHALL turn an `uncertain` record into `reconciled` with `happened` set, and SHALL refuse any other record. Neither tool SHALL be written into the journal.
+
+#### Scenario: Resolve
+- **WHEN** an agent calls `resolve_action` for an uncertain action with `happened: true`
+- **THEN** the record becomes `reconciled` and a retry with its key is refused as resolved
+
+### Requirement: Agent tokens
+With `WEB_PASSWORD` set, vncd SHALL accept agent tokens of the form `ddt_<id>_<secret>` wherever it accepts the web password from a script: `Authorization: Bearer`, `Authorization: Basic` with any user name, and `token` in the query of the Browser API. A token SHALL be refused, like a wrong password and counted with them, when its id is unknown, its secret is wrong or it expired. A valid token SHALL open only `/api/screenshot`, `/api/input`, `/api/journal`, `/api/windows`, `/api/wait`, `/api/mcp` and the Browser API; any other path SHALL answer `403`.
+
+Each token SHALL carry a set of scopes:
+- `desktop:observe`: `/api/screenshot`, `/api/windows`, `/api/wait`, `/api/journal`, and the MCP tools `screenshot`, `list_windows`, `wait`, `actions`;
+- `desktop:act`: `/api/input` and the MCP tools `click`, `move`, `drag`, `scroll`, `key`, `type`, `resolve_action`;
+- `browser:cdp`: the Browser API;
+- `exec`, `file:read`, `file:write`, `clipboard:read`, `clipboard:write`: the MCP tools `exec`, `read_file`, `write_file`, `clipboard_get`, `clipboard_set`.
+An HTTP request outside the token's scopes SHALL answer `403` naming the missing scope. An MCP `tools/call` outside them SHALL return a tool error naming it, and `tools/list` SHALL list only the tools within them. The web password and a login session SHALL keep opening everything.
+
+#### Scenario: Observe-only token
+- **WHEN** an agent with a token holding only `desktop:observe` takes a screenshot, posts a click and calls `exec` over MCP
+- **THEN** the screenshot is served, the click answers 403 naming `desktop:act` and nothing is clicked, and `exec` returns a tool error naming `exec`
+
+#### Scenario: Token outside the agent API
+- **WHEN** a token is sent to `/api/state` or `PUT /api/control`
+- **THEN** the response is 403
+
+### Requirement: Managing agent tokens
+`GET /api/tokens` SHALL list the tokens with id, label, scopes, creation, expiry and last use, never their secrets, and the names of all scopes. `POST /api/tokens` with `{"label":L,"scopes":[...],"expires_in_hours":H}` SHALL make a token and answer it once in `data.token`; the label SHALL have 1 to 80 characters, at least one known scope SHALL be given, and there SHALL be at most 100 tokens. `DELETE /api/tokens/{id}` SHALL revoke the token, close the connections it opened, and answer `204`, or `404` for an unknown id. These endpoints SHALL answer `409` without `WEB_PASSWORD`, `403` to an agent token, and SHALL refuse cross-site requests and bodies that are not JSON like `/api/control`. Expired tokens SHALL stop working at once and be removed, with their connections closed, within an hour.
+
+vncd SHALL keep tokens in `tokens.json` in `VNCD_STATE_DIR` with mode 0600, holding an MD5 of each secret and never the secret. The action journal SHALL record the label of the token behind each action. The page `tokens.html` SHALL list, make and revoke tokens, and the dock settings SHALL open it while a web password is set. Next to each scope the page SHALL show, as text on the page and not only in a tooltip, what the scope opens and the MCP tools that need it.
+
+#### Scenario: Revoke
+- **WHEN** the person revokes a token an agent is using
+- **THEN** the agent's next request answers 401 and its open Browser API connections close
+
+#### Scenario: No web password
+- **WHEN** vncd runs without `WEB_PASSWORD` and the page posts to `/api/tokens`
+- **THEN** the response is 409
+
+### Requirement: Saying when tokens cannot limit an agent
+vncd SHALL warn the person when an agent token can reach the web password through the desktop: the desktop runs as root, or as another user whose `PASSWORD` is the default and so opens `sudo`. The token API SHALL report the reason as `limit` with a `limit_warning` text, `tokens.html` SHALL show it, and vncd SHALL log it when a token is made and at start when tokens exist. While `limit` is set, `tokens.html` SHALL tag `desktop:act`, `browser:cdp`, `exec` and `file:write` as able to act as the person: typing reaches a terminal, raw CDP reaches every signed-in site and local files, and writing files reaches startup scripts such as `.bashrc`.
+
+#### Scenario: Root desktop
+- **GIVEN** `WEB_PASSWORD` is set and `USER` is root
+- **WHEN** the person opens the Agent tokens page
+- **THEN** the page warns that a token that can type, run commands, write files or use raw CDP can act as the person
+- **AND** `desktop:act`, `browser:cdp`, `exec` and `file:write` carry a "can act as you here" tag
+
+#### Scenario: Separate user with its own sudo password
+- **GIVEN** `USER` is another account and `PASSWORD` is not the default
+- **WHEN** the person lists tokens
+- **THEN** `limit` is null and the page shows no warning and no scope tags
+
+### Requirement: Exact-call approvals
+vncd SHALL hold an agent's call until the person approves it when `APPROVAL_REQUIRED` names the call's tool, or when the agent asks with the MCP tool `request_approval`. `APPROVAL_REQUIRED` SHALL take a comma-separated list of `click`, `move`, `drag`, `scroll`, `key`, `type`, `exec`, `write_file` and `clipboard_set`, refuse other names at start, and default to empty. For `POST /api/input` it SHALL apply when it names the type of any of the actions.
+
+Without an `approval_id`, a call the policy names SHALL NOT run: MCP SHALL return a tool error with `structuredContent.approval_id` and `status` `pending`, and `POST /api/input` SHALL answer `202` with `approvalId`. vncd SHALL keep at most 8 pending approvals and refuse more.
+
+An approval SHALL bind the tool (`input` for `POST /api/input`), an MD5 of the canonical arguments without `note`, `idempotency_key`, `approval_id` and `observation_id`, and, for input, an observation vncd takes when it asks. A call carrying `approval_id` SHALL run only when that approval is approved, unused and less than 10 minutes old, and its tool and arguments match; it SHALL then be used, whether or not the call succeeds. Input SHALL additionally be refused when the screen at its targets or the active window changed since the bound observation, whatever `OBSERVATION_CHECK` says, and when the control changed hands since.
+
+The note SHALL NOT decide whether a call needs approval.
+
+#### Scenario: Approved for A, used for B
+- **WHEN** the person approves `exec` with `rm a.txt` and the agent calls `exec` with `rm b.txt` and that `approval_id`
+- **THEN** the call is refused and nothing runs, and the approval still runs `rm a.txt` once
+
+#### Scenario: Screen changed after approval
+- **WHEN** the person approves a click and a window opens over its target before the agent clicks
+- **THEN** the click is refused, the approval is used, and the agent has to ask again
+
+#### Scenario: Used once
+- **WHEN** an approved call has run and the agent repeats it with the same `approval_id`
+- **THEN** it is refused
+
+### Requirement: Deciding approvals
+`/api/state` SHALL list pending approvals with id, tool, arguments, target points, reason, the agent's note, the agent token's label and expiry. The page SHALL show a card for each with Approve once and Deny, and mark the targets on the desktop. `POST /api/approvals/{id}/decision` with `{"approve": bool}` SHALL decide a pending approval and answer `409` for one that is not pending; it SHALL refuse agent tokens with `403` and cross-site requests and bodies that are not JSON like `/api/control`. `GET /api/approvals/{id}?wait_ms=` and the MCP tool `wait_approval` SHALL return an approval once it is no longer pending or the wait, at most 10 minutes, ends.
+
+#### Scenario: An agent token approves itself
+- **WHEN** an agent with a token posts a decision for its own pending approval
+- **THEN** the response is 403 and the approval stays pending
+
+### Requirement: Browser snapshot
+The MCP endpoint SHALL offer `browser_snapshot`, which SHALL return the accessibility tree of the most recently used Chromium tab, or of the tab `page` names, as indented lines of role, name, value and states, each with a ref. The snapshot SHALL include same-process frames and out-of-process frames under their `<iframe>`, and elements in open and closed shadow roots. A field whose value Chromium masks, or that it marks protected, SHALL show `(password)` and no value. The text SHALL name the snapshot id, the tab id, title and URL, and the other tabs, and SHALL stop at 60,000 characters with a note. vncd SHALL start Chromium first when it is not running.
+
+#### Scenario: Password field
+- **WHEN** a page has a password field holding a value and the agent takes a snapshot
+- **THEN** the line for the field shows `(password)` and the value appears nowhere in the result
+
+### Requirement: Acting on snapshot refs
+`browser_click_ref` and `browser_fill_ref` SHALL take a `ref` and an optional `snapshot_id`, the latest snapshot by default. They SHALL refuse when that snapshot is not the latest of its tab, when control changed hands since it was taken, when the element is gone, or when its role or name changed. `browser_click_ref` SHALL scroll the element into view, refuse when the topmost element at its centre is neither it nor inside it, and send mouse move, press and release events at that point. `browser_fill_ref` SHALL accept only text fields, focus the field, select its content and insert the text as typed input.
+
+Whether a click needs the person SHALL be the agent's judgement: the description of `browser_click_ref` SHALL tell the agent to get the person's approval with `request_approval` before a click that cannot be undone, such as one that submits, pays, deletes or publishes. `APPROVAL_REQUIRED` SHALL stay the way to make every click wait.
+
+Both SHALL be side-effect tools: written to the action journal, accepting idempotency keys, refused while taken over, allowed in `APPROVAL_REQUIRED`, and shown in the activity log. Agent tokens SHALL need `browser:observe` for `browser_snapshot` and `browser:act` for the other two.
+
+#### Scenario: Ref from an older snapshot
+- **WHEN** the agent takes two snapshots of a tab and clicks a ref with the first one's id
+- **THEN** the click is refused and nothing is clicked
+
+#### Scenario: Covered element
+- **WHEN** a transparent element lies over a button and the agent clicks the button's ref
+- **THEN** the click is refused, naming what covers it
+
+### Requirement: Browser runs
+The MCP endpoint SHALL offer `browser_run` with up to 50 `steps`, an optional `run_id`, `from`, `approval_id` and `page`. Steps SHALL be `goto` a URL, `wait_for` text or a role and name, `click` or `fill` an element by role and name, `extract` matching lines or the whole snapshot, `assert` that text or an element is present or `absent`, and `handoff` with a reason. A run without `page` SHALL start in a new blank tab when Chromium has no open tab, so that a first `goto` step can load its URL. `click`, `fill`, `wait_for` and `assert` SHALL look the element up in a fresh snapshot, by equal name ignoring case, else by names containing it. `click` and `fill` SHALL take new snapshots until exactly one element matches or more than one does, and `assert` until its condition holds, for up to the step's `timeout_ms`, 5 seconds by default; `wait_for` SHALL wait up to its `timeout_ms`, 10 seconds by default. No step SHALL wait longer than 120 seconds.
+
+The `steps` schema in `tools/list` SHALL describe each kind of step as its own object, with its fields, defaults and the optional `note` and `ask`. The description of `browser_run` SHALL tell the agent to add a `wait_for` step for a result the page shows some time after a click.
+
+The run SHALL stop and report the step index, the reason and a snapshot of the page when no element matches once the wait is over or more than one matches, when after a step the page's origin is neither the origin it started on nor that of a `goto` step, when an assertion fails, or when a step that acts fails. It SHALL stop with `taken_over` when the person takes over.
+
+Steps that act (`goto`, `click`, `fill`) SHALL be journaled with the idempotency key `<run_id>:<step index>`. Running the same steps with the same `run_id` SHALL skip steps that were confirmed and refuse to go past one that is uncertain.
+
+#### Scenario: Resume without repeating
+- **WHEN** a run fills a form, saves it and stops at a later step, and the agent runs the same steps again from step 0 with the same `run_id`
+- **THEN** the form is not saved a second time and the run goes on from where it stopped
+
+#### Scenario: Another site
+- **WHEN** a run's click follows a link to a site the run did not `goto`
+- **THEN** the run stops at a checkpoint naming the new origin
+
+#### Scenario: Result shown later
+- **WHEN** a click makes the page show a button two seconds later and the next step clicks that button
+- **THEN** the second click waits for the button and runs, and the run does not stop
+
+#### Scenario: No open tab
+- **WHEN** Chromium has no open tab and a run without `page` starts with `goto` a URL
+- **THEN** the run opens a tab, loads the URL and goes on with the next step
+
+### Requirement: Approvals and handoffs in runs
+Which steps need the person SHALL be the agent's judgement: a step the agent marks `"ask": true`, and a `click` or `fill` that `APPROVAL_REQUIRED` names through `browser_click_ref` or `browser_fill_ref`, SHALL stop with `needs_approval` and an approval bound to the run id, step index, step and page URL. Running again with that `approval_id` SHALL let that step run once. The description of `browser_run` SHALL tell the agent to mark every step that cannot be undone, such as one that submits, pays, deletes or publishes.
+
+When an element is missing or a wait times out on a page that shows a password field or a captcha, and at a `handoff` step, the run SHALL stop with `waiting_human` and a handoff the page lists in `/api/state`, with reason and URL. The handoff SHALL end as done when the person hands control back or posts `{"done": true}` to `/api/handoffs/{id}`, and as cancelled with `{"done": false}`; agent tokens SHALL be refused with `403`. `browser_wait` SHALL return a handoff once it ended or the wait, at most 10 minutes, passed. A `handoff` step whose handoff the person finished SHALL pass when the run is resumed.
+
+#### Scenario: Step marked ask
+- **WHEN** a run reaches a click on "Delete account" that the agent marked `"ask": true`
+- **THEN** it stops with `needs_approval`, and after the person approves, running again with the approval clicks it once
+
+#### Scenario: Sign-in page
+- **WHEN** a run looks for an element missing from a page with a password field
+- **THEN** it stops with `waiting_human`, the page shows a card, and Done on the card ends `browser_wait` with done
+
+### Requirement: Browser task spaces
+The MCP endpoint SHALL offer `browser_task_start` with a `name`, an `isolation` of `isolated_context` (the default) or `shared_profile`, and a `url`, and SHALL accept the `note` every tool's schema offers. It SHALL open a tab at the URL, in a new browser context for `isolated_context`, and return a task id that holds the tab. At most 16 tasks SHALL be open at once.
+
+`browser_snapshot`, `browser_click_ref`, `browser_fill_ref` and `browser_run` SHALL take an optional `task`. With it they SHALL act only on that task's open tabs, the newest when no tab is named, and refuse a tab or a snapshot of another tab. Without it they SHALL refuse a tab an open task holds and, when no tab is named, use the most recently used tab no task holds.
+
+`browser_task_stop` SHALL close the task's tabs and dispose its browser context; later calls with the task SHALL be refused.
+
+#### Scenario: Isolated context
+- **WHEN** the browser profile has a cookie for a site and an agent opens an `isolated_context` task on that site
+- **THEN** the task's page has no cookie, and a `shared_profile` task on the same site has it
+
+#### Scenario: Held tabs
+- **WHEN** a task holds a tab and an agent calls `browser_snapshot` without `task`
+- **THEN** the snapshot is of a tab no task holds, and naming the held tab is refused
+
+### Requirement: Per-task take over
+The state SHALL list open tasks with id, name, isolation, tabs, status and agent. `POST /api/tasks/{id}` with `{"action": "take_over"}` SHALL pause a task, so calls with it are refused until `{"action": "hand_back"}`; `{"action": "stop"}` SHALL stop it as `browser_task_stop` does. Agent tokens SHALL be refused with `403`. The page SHALL show open tasks in the dock with these actions.
+
+#### Scenario: Pause one task
+- **WHEN** the person takes over one of two tasks
+- **THEN** calls with that task are refused and the other task goes on
+
+### Requirement: Named browser profiles
+`BROWSER_PROFILES` SHALL name up to 8 profiles of lowercase letters, digits and `-`, up to 32 characters each; other values SHALL stop vncd with an error. Each profile SHALL be a Chromium of its own, started when a task first needs it, with its user data in `~/.config/deskduet/profiles/<name>` of the desktop user and DevTools on 127.0.0.1 only.
+
+`browser_task_start` SHALL take a `profile` from `BROWSER_PROFILES` and open the task's tab in that profile's Chromium, with isolation `named_profile`; an unknown profile SHALL be refused with the configured names. Browser tools called with the task SHALL act in that Chromium. Stopping the task SHALL close its tabs and keep the profile's data. When vncd shuts down it SHALL close each running profile's Chromium so that recent sign-ins are written to disk.
+
+An agent token SHALL need the scope `browser:profiles`, besides the tool's own scope, to start a task with `profile` or to call a browser tool with a profile task.
+
+#### Scenario: Sign-ins stay
+- **WHEN** a task in profile `work` signs in to a site and stops, and a later task opens the site in `work`
+- **THEN** the later task is signed in, and the default browser is not
+
+#### Scenario: Token without the scope
+- **WHEN** a token with `browser:act` but not `browser:profiles` starts a task with `profile`
+- **THEN** the call is refused, naming `browser:profiles`
