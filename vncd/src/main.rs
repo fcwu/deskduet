@@ -3,6 +3,7 @@
 
 mod activity;
 mod agent;
+mod approvals;
 mod auth;
 mod browser;
 mod clipboard;

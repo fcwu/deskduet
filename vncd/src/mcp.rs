@@ -59,11 +59,16 @@ fn pair() -> Value {
 pub fn tools_for(grant: &crate::tokens::Grant) -> Value {
     let mut all = tools();
     if let Some(list) = all.as_array_mut() {
-        list.retain(|t| {
-            t["name"]
-                .as_str()
+        // Approvals are for tools that change something.
+        let acts = SIDE_EFFECTS
+            .iter()
+            .filter_map(|t| crate::tokens::Scope::for_tool(t))
+            .any(|s| grant.allows(s));
+        list.retain(|t| match t["name"].as_str() {
+            Some("request_approval" | "wait_approval") => acts,
+            n => n
                 .and_then(crate::tokens::Scope::for_tool)
-                .is_none_or(|s| grant.allows(s))
+                .is_none_or(|s| grant.allows(s)),
         });
     }
     all
@@ -80,6 +85,10 @@ pub fn tools() -> Value {
                 t["inputSchema"]["properties"]["idempotency_key"] = json!({
                     "type": "string",
                     "description": "Give a retry the key of the first try: if that try ran, its result comes back and nothing runs again",
+                });
+                t["inputSchema"]["properties"]["approval_id"] = json!({
+                    "type": "string",
+                    "description": "An approval the person granted for exactly this call, from request_approval or an earlier refusal",
                 });
             }
             t["inputSchema"]["properties"]["note"] = json!({
@@ -235,6 +244,24 @@ fn tool_list() -> Value {
             "annotations": {"readOnlyHint": true},
         },
         {
+            "name": "request_approval",
+            "description": "Ask the person to approve one exact call before you make it, e.g. a click that submits, pays or deletes. Returns an approval_id; call wait_approval, then make the call with the same arguments and approval_id. The approval runs that call once, only while the screen still matches.",
+            "inputSchema": {"type": "object", "properties": {
+                "tool": {"type": "string", "enum": SIDE_EFFECTS},
+                "arguments": {"type": "object"},
+                "note": {"type": "string", "description": "What the call does and why, for the person"},
+            }, "required": ["tool", "arguments"]},
+        },
+        {
+            "name": "wait_approval",
+            "description": "Wait for the person to approve or deny an approval: returns its status, pending, approved, denied, used or expired.",
+            "inputSchema": {"type": "object", "properties": {
+                "approval_id": {"type": "string"},
+                "timeout_ms": {"type": "integer", "minimum": 0, "maximum": 600000, "default": 60000},
+            }, "required": ["approval_id"]},
+            "annotations": {"readOnlyHint": true},
+        },
+        {
             "name": "resolve_action",
             "description": "Settle an uncertain action after looking at the screen: happened true if it took effect, false if not.",
             "inputSchema": {"type": "object", "properties": {
@@ -243,6 +270,196 @@ fn tool_list() -> Value {
             }, "required": ["action_id", "happened"]},
         },
     ])
+}
+
+/// What an approval binds: the arguments without the note, keys and
+/// the observation the agent named.
+fn approval_md5(tool: &str, args: &Value) -> String {
+    let mut what = args.clone();
+    if let Some(o) = what.as_object_mut() {
+        for k in ["note", "idempotency_key", "approval_id", "observation_id"] {
+            o.remove(k);
+        }
+    }
+    crate::journal::fingerprint(tool, &what)
+}
+
+/// The input action of a call to an input tool.
+fn input_action(tool: &str, args: &Value) -> Option<Action> {
+    if !matches!(tool, "click" | "move" | "drag" | "scroll" | "key" | "type") {
+        return None;
+    }
+    let mut obj = args.as_object().cloned().unwrap_or_default();
+    obj.remove("note");
+    obj.remove("observation_id");
+    obj.insert("type".into(), json!(tool));
+    serde_json::from_value(Value::Object(obj)).ok()
+}
+
+/// Ask the person to approve `tool` with `args`; the pending approval.
+pub async fn ask_approval(
+    state: &Arc<AppState>,
+    tool: &str,
+    args: &Value,
+    reason: String,
+    agent: Option<&str>,
+) -> Result<crate::approvals::Approval, String> {
+    let action = input_action(tool, args);
+    // Input is bound to the screen as it is when vncd asks.
+    let observation_id = match &action {
+        Some(_) => state.observe_now().await,
+        None => None,
+    };
+    let targets = action
+        .as_ref()
+        .map(crate::observe::points)
+        .unwrap_or_default();
+    let mut shown = args.clone();
+    let note = shown
+        .as_object_mut()
+        .and_then(|o| {
+            o.remove("idempotency_key");
+            o.remove("approval_id");
+            o.remove("note")
+        })
+        .and_then(|v| v.as_str().map(String::from));
+    let r = state.approvals.request(
+        crate::approvals::Ask {
+            tool: tool.to_string(),
+            arguments: shown,
+            args_md5: approval_md5(tool, args),
+            targets,
+            observation_id,
+            reason,
+            note,
+            agent: agent.map(String::from),
+        },
+        record::now_ms(),
+    );
+    state.notify();
+    r
+}
+
+fn pending_answer(a: &crate::approvals::Approval) -> Value {
+    json!({
+        "content": [{"type": "text", "text": format!(
+            "Waiting for the person to approve {} ({}). Call wait_approval with approval_id {}, then make this call again with the same arguments and approval_id {}.",
+            a.id, a.reason, a.id, a.id
+        )}],
+        "isError": true,
+        "structuredContent": {"approval_id": a.id, "status": "pending", "expires_ms": a.expires_ms},
+    })
+}
+
+/// `None` lets the call run; otherwise the answer that stops it.
+async fn approval_gate(
+    state: &Arc<AppState>,
+    tool: &str,
+    args: &Value,
+    approval: Option<String>,
+    agent: Option<&str>,
+) -> Option<Value> {
+    // A call that cannot run now neither asks nor spends an approval.
+    if state.taken_over() {
+        return None;
+    }
+    if let Some(id) = approval {
+        let used = state
+            .approvals
+            .consume(&id, tool, &approval_md5(tool, args), record::now_ms());
+        state.notify();
+        let a = match used {
+            Ok(a) => a,
+            Err(r) => return Some(tool_error(r.message(&id))),
+        };
+        if let (Some(obs), Some(action)) = (&a.observation_id, input_action(tool, args))
+            && let Err(s) = state
+                .check_approved(obs, std::slice::from_ref(&action))
+                .await
+        {
+            return Some(tool_error(format!(
+                "The screen changed since the person approved {id}: {}. Take a screenshot and ask again.",
+                s.reason
+            )));
+        }
+        return None;
+    }
+    if !state.cfg.approval_required.contains(tool) {
+        return None;
+    }
+    let reason = format!("APPROVAL_REQUIRED names {tool}");
+    Some(match ask_approval(state, tool, args, reason, agent).await {
+        Ok(a) => pending_answer(&a),
+        Err(e) => tool_error(e),
+    })
+}
+
+async fn request_approval_tool(state: &Arc<AppState>, args: Value, agent: Option<&str>) -> Value {
+    #[derive(Deserialize)]
+    struct Req {
+        tool: String,
+        arguments: Value,
+        note: Option<String>,
+    }
+    let req: Req = match serde_json::from_value(args) {
+        Ok(r) => r,
+        Err(e) => return tool_error(format!("invalid arguments: {e}")),
+    };
+    if !SIDE_EFFECTS.contains(&req.tool.as_str()) {
+        return tool_error(format!("{} needs no approval", req.tool));
+    }
+    if !req.arguments.is_object() {
+        return tool_error("arguments must be an object".into());
+    }
+    let mut arguments = req.arguments;
+    if let (Some(n), Some(o)) = (req.note, arguments.as_object_mut()) {
+        o.insert("note".into(), json!(n));
+    }
+    match ask_approval(
+        state,
+        &req.tool,
+        &arguments,
+        "the agent asked".into(),
+        agent,
+    )
+    .await
+    {
+        Ok(a) => json!({
+            "content": [{"type": "text", "text": format!(
+                "Asked the person: approval {} is pending. Call wait_approval with approval_id {}.", a.id, a.id
+            )}],
+            "structuredContent": {"approval_id": a.id, "status": "pending", "expires_ms": a.expires_ms},
+        }),
+        Err(e) => tool_error(e),
+    }
+}
+
+async fn wait_approval_tool(state: &Arc<AppState>, args: Value) -> Value {
+    #[derive(Deserialize)]
+    struct Req {
+        approval_id: String,
+        timeout_ms: Option<u64>,
+    }
+    let req: Req = match serde_json::from_value(args) {
+        Ok(r) => r,
+        Err(e) => return tool_error(format!("invalid arguments: {e}")),
+    };
+    let timeout = Duration::from_millis(req.timeout_ms.unwrap_or(60_000).min(600_000));
+    let Some(a) = state.approvals.wait(&req.approval_id, timeout).await else {
+        return tool_error(format!("unknown approval {}", req.approval_id));
+    };
+    let status = serde_json::to_value(a.status).unwrap_or_default();
+    let next = match a.status {
+        crate::approvals::Status::Approved => {
+            "make the call now, with the same arguments and approval_id"
+        }
+        crate::approvals::Status::Pending => "the person has not answered yet; wait again",
+        _ => "do not make the call",
+    };
+    json!({
+        "content": [{"type": "text", "text": format!("approval {} is {}: {next}", a.id, status.as_str().unwrap_or(""))}],
+        "structuredContent": {"approval_id": a.id, "status": status},
+    })
 }
 
 fn encoding_prop() -> Value {
@@ -315,7 +532,13 @@ pub async fn handle(
                 return Some(error(id, INVALID_PARAMS, "missing tool name"));
             };
             let args = params.get("arguments").cloned().unwrap_or(json!({}));
-            if let Some(scope) = crate::tokens::Scope::for_tool(name)
+            // Asking to approve a call needs what the call needs.
+            let target = if name == "request_approval" {
+                args["tool"].as_str().unwrap_or("")
+            } else {
+                name
+            };
+            if let Some(scope) = crate::tokens::Scope::for_tool(target)
                 && !grant.allows(scope)
             {
                 return Some(result(
@@ -528,6 +751,8 @@ async fn call(
     match name {
         "actions" => return Some(actions_tool(&state, args)),
         "resolve_action" => return Some(resolve_tool(&state, args)),
+        "request_approval" => return Some(request_approval_tool(&state, args, agent).await),
+        "wait_approval" => return Some(wait_approval_tool(&state, args).await),
         _ => {}
     }
     if !SIDE_EFFECTS.contains(&name) {
@@ -540,6 +765,11 @@ async fn call(
         None | Some(Value::Null) => None,
         Some(Value::String(k)) => Some(k),
         Some(_) => return Some(tool_error("idempotency_key must be a string".into())),
+    };
+    let approval = match args.as_object_mut().and_then(|o| o.remove("approval_id")) {
+        None | Some(Value::Null) => None,
+        Some(Value::String(k)) => Some(k),
+        Some(_) => return Some(tool_error("approval_id must be a string".into())),
     };
     let observation = args
         .get("observation_id")
@@ -573,7 +803,10 @@ async fn call(
         }
         Begin::Refuse(m) => return Some(tool_error(m)),
     };
-    let mut r = call_tool(state.clone(), name, args).await?;
+    let mut r = match approval_gate(&state, name, &args, approval, agent).await {
+        Some(refused) => refused,
+        None => call_tool(state.clone(), name, args).await?,
+    };
     let cut =
         r["structuredContent"]["timed_out"] == true || r["structuredContent"]["taken_over"] == true;
     let ended = if cut {

@@ -138,6 +138,8 @@ pub struct Config {
     /// `OBSERVATION_CHECK`: whether input is checked against the screen
     /// the agent saw; `implicit` with `MODE=agent`, else `off`.
     pub observation_check: crate::observe::Check,
+    /// `APPROVAL_REQUIRED`: tools whose every call waits for the person.
+    pub approval_required: std::collections::BTreeSet<String>,
     /// The top bar's items for every page, `none` for no bar and no dock,
     /// `None` for the dock: `TOP_BAR`, or else `MODE`'s default.
     pub top_bar: Option<String>,
@@ -255,6 +257,10 @@ impl Config {
                 Some(v) => crate::observe::Check::parse(&v)?,
                 None if mode == crate::control::Mode::Agent => crate::observe::Check::Implicit,
                 None => crate::observe::Check::Off,
+            },
+            approval_required: match get("APPROVAL_REQUIRED") {
+                Some(v) => crate::approvals::parse_policy(&v)?,
+                None => Default::default(),
             },
             state_dir: get("VNCD_STATE_DIR")
                 .map(PathBuf::from)

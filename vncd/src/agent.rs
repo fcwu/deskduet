@@ -185,6 +185,8 @@ pub struct InputRequest {
     pub observation_id: Option<String>,
     /// A retry with the key of a request that ran gets its answer back.
     pub idempotency_key: Option<String>,
+    /// An approval the person granted for exactly these actions.
+    pub approval_id: Option<String>,
 }
 
 /// A low-level step for the backend.

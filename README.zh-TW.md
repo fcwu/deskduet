@@ -105,6 +105,7 @@ docker run -d -p 6080:80 \
 | `MODE` | `person` | 設 `agent` 給 AI agent 操作、你在旁邊看的桌面：可接手與交還、顯示頂端列、記錄 agent 的輸入；見[給人用或給 agent 用的桌面](#給人用或給-agent-用的桌面) |
 | `AGENT_API` | `true` | 設 `false` 關閉給 AI agent 用的截圖、輸入、MCP 和瀏覽器 endpoint；見 [Agent API 與 MCP](#agent-api-與-mcp) |
 | `OBSERVATION_CHECK` | `MODE=agent` 時為 `implicit`，否則 `off` | 拒絕瞄準舊畫面的輸入：`implicit`、`strict`（第一張截圖前的輸入也拒絕）或 `off`；見[瞄準舊畫面的輸入](#瞄準舊畫面的輸入) |
+| `APPROVAL_REQUIRED` | agent 每次呼叫都要等人核准的工具：`click`、`move`、`drag`、`scroll`、`key`、`type`、`exec`、`write_file`、`clipboard_set`，以逗號分隔。預設不需要 |
 | `VNCD_STATE_DIR` | `/var/lib/deskduet` | vncd 存放 action journal 的目錄；見[重試與中斷的動作](#重試與中斷的動作) |
 | `TOP_BAR` | `MODE=agent` 時為 `control,recording,activity` | 每個頁面都用頂端列取代 dock，例如 `activity,logout`、`all` 或 `none`；見[頂端列](#頂端列) |
 | `RECORD` | `off`；`MODE=agent` 時為 `agent` | 記錄輸入前後的畫面：`agent` 只記 agent 的輸入，`all` 連人的輸入也記，`off` 不記；見 [活動紀錄](#活動紀錄) |
@@ -288,6 +289,16 @@ agent 點的是它幾秒前在截圖裡看到的位置。這段時間如果那�
 - `GET /api/journal?state=uncertain&limit=20` 可以透過 HTTP 讀 journal。
 
 journal 在 `VNCD_STATE_DIR` 下的 `journal.jsonl` 保留最新 500 筆。內容是工具、id、狀態和摘要；打字內容與檔案內容只會出現在帶 key 的動作結果裡，每筆最多 16 KiB。
+
+### 核准有風險的步驟
+
+把每次呼叫都要等你同意的工具寫進 `APPROVAL_REQUIRED`，例如 `APPROVAL_REQUIRED=exec,write_file`。其他步驟 agent 也可以先用 MCP 工具 `request_approval` 問你，例如會付款或送出的點擊。
+
+- 呼叫不會執行。網頁上出現一張卡片：agent 要做什麼、它瞄準的點在桌面上圈起來，以及它的 note，標明是 agent 自己的說法。
+- 按「Approve once」後，只有那一次呼叫能在 10 分鐘內執行一次。參數不同會被拒絕；瞄準處的畫面變了，輸入也會被拒絕，agent 要重新看畫面再問一次。
+- agent 用 `wait_approval` 等待，再帶 `approval_id` 重送同一個呼叫。走 HTTP 時，`POST /api/input` 回 `202` 和 `approvalId`；用 `GET /api/approvals/<id>?wait_ms=60000` 等待，再帶 `approval_id` 重送同樣的 actions。
+
+agent 用 agent token 時，核准才擋得住 agent 自己核准自己。用網頁密碼或沒設密碼時，agent 可以像網頁一樣回答自己的卡片。
 
 ### Agent token
 

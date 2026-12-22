@@ -163,6 +163,8 @@ pub struct AppState {
     pub journal: crate::journal::Journal,
     /// Agent tokens, used when `WEB_PASSWORD` is set.
     pub tokens: Arc<crate::tokens::Tokens>,
+    /// Calls waiting for, or holding, the person's approval.
+    pub approvals: crate::approvals::Approvals,
 }
 
 #[derive(Debug, serde::Serialize, PartialEq)]
@@ -198,6 +200,8 @@ pub struct StateData {
     /// A recording window is open.
     pub recording: bool,
     pub agent_action: Option<AgentAction>,
+    /// Calls waiting for the person's approval.
+    pub approvals: Vec<crate::approvals::Approval>,
 }
 
 pub enum ResetOutcome {
@@ -254,6 +258,7 @@ impl AppState {
                 observations: Default::default(),
                 journal,
                 tokens,
+                approvals: Default::default(),
             }
         })
     }
@@ -351,6 +356,7 @@ impl AppState {
             control: self.control(),
             recording: self.recorder.recording(),
             agent_action: self.activity.last(),
+            approvals: self.approvals.pending(crate::record::now_ms()),
         }
     }
 
@@ -426,10 +432,40 @@ impl AppState {
         id: Option<&str>,
         actions: &[crate::agent::Action],
     ) -> Result<(), crate::observe::Stale> {
-        let Some(obs) = self
-            .observations
-            .bound(self.cfg.observation_check, id, actions)?
-        else {
+        self.check_screen(self.cfg.observation_check, id, actions)
+            .await
+    }
+
+    /// Refuse approved input when the screen changed since vncd asked,
+    /// whatever `OBSERVATION_CHECK` says.
+    pub async fn check_approved(
+        &self,
+        id: &str,
+        actions: &[crate::agent::Action],
+    ) -> Result<(), crate::observe::Stale> {
+        self.check_screen(crate::observe::Check::Strict, Some(id), actions)
+            .await
+    }
+
+    /// Take an observation now, for an approval to bind.
+    pub async fn observe_now(self: &Arc<Self>) -> Option<String> {
+        let me = self.clone();
+        tokio::task::spawn_blocking(move || {
+            let s = me.agent.screenshot(crate::agent::Bounds::default()).ok()?;
+            Some(me.observed(&s.thumb))
+        })
+        .await
+        .ok()
+        .flatten()
+    }
+
+    async fn check_screen(
+        &self,
+        check: crate::observe::Check,
+        id: Option<&str>,
+        actions: &[crate::agent::Action],
+    ) -> Result<(), crate::observe::Stale> {
+        let Some(obs) = self.observations.bound(check, id, actions)? else {
             return Ok(());
         };
         let oid = Some(obs.id.clone());
