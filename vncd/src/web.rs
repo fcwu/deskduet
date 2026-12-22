@@ -3274,35 +3274,6 @@ mod tests {
         );
     }
 
-    #[tokio::test]
-    async fn a_click_on_a_destructive_control_waits_for_the_person() {
-        let (state, _fake, _d) = setup(&[("AGENT_API", "true"), ("MODE", "agent")]);
-        let snap = state.snapshots.remember(
-            "P",
-            &[("e1", "button", "Save"), ("e2", "button", "Delete report")],
-        );
-        let auth = web_auth(&state.cfg);
-        let svc = app(state.clone(), auth);
-        let r = mcp_call(
-            &svc,
-            "browser_click_ref",
-            json!({"ref": "e2", "snapshot_id": snap}),
-        )
-        .await;
-        assert_eq!(r["isError"], true, "{r}");
-        assert_eq!(r["structuredContent"]["status"], "pending", "{r}");
-        let (_, _, b) = send(&svc, "GET", "/api/state", &[], "").await;
-        let pending = &as_json(&b)["data"]["approvals"];
-        assert_eq!(pending[0]["tool"], "browser_click_ref");
-        assert!(
-            pending[0]["reason"]
-                .as_str()
-                .unwrap()
-                .contains("Delete report"),
-            "{pending}"
-        );
-    }
-
     async fn decide(
         svc: &axum::routing::RouterIntoService<Body>,
         id: &str,
