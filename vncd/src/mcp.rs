@@ -1052,6 +1052,15 @@ pub const SIDE_EFFECTS: &[&str] = &[
     "browser_fill_ref",
 ];
 
+/// Every tool's schema offers `note`; the tools that have no use for it
+/// drop it before reading their arguments.
+fn without_note(mut args: Value) -> Value {
+    if let Some(o) = args.as_object_mut() {
+        o.remove("note");
+    }
+    args
+}
+
 /// Run a tool, through the journal when it changes the desktop. `None`
 /// for an unknown tool.
 async fn call(
@@ -1062,10 +1071,10 @@ async fn call(
 ) -> Option<Value> {
     use crate::journal::{Begin, State};
     match name {
-        "actions" => return Some(actions_tool(&state, args)),
-        "resolve_action" => return Some(resolve_tool(&state, args)),
+        "actions" => return Some(actions_tool(&state, without_note(args))),
+        "resolve_action" => return Some(resolve_tool(&state, without_note(args))),
         "request_approval" => return Some(request_approval_tool(&state, args, agent).await),
-        "wait_approval" => return Some(wait_approval_tool(&state, args).await),
+        "wait_approval" => return Some(wait_approval_tool(&state, without_note(args)).await),
         // Each step is journaled on its own, under the agent's name.
         "browser_task_start" => {
             if state.taken_over() {
@@ -1073,7 +1082,7 @@ async fn call(
             }
             let gate: &dyn InputGate = state.as_ref();
             gate.did("Opened a browser task".into());
-            return Some(browser_task_start_tool(&state, args, agent).await);
+            return Some(browser_task_start_tool(&state, without_note(args), agent).await);
         }
         "browser_run" => {
             if state.taken_over() {

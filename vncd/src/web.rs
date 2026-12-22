@@ -3379,6 +3379,27 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn every_tool_takes_the_note_its_schema_offers() {
+        let (svc, _a, _d) = agent_setup(&[("AGENT_API", "true"), ("MODE", "agent")]);
+        for name in [
+            "actions",
+            "resolve_action",
+            "wait_approval",
+            "browser_task_start",
+            "exec",
+            "read_file",
+            "write_file",
+            "clipboard_set",
+        ] {
+            let r = mcp_call(&svc, name, json!({"note": "why"})).await;
+            assert!(
+                !r.to_string().contains("unknown field `note`"),
+                "{name}: {r}"
+            );
+        }
+    }
+
     async fn decide(
         svc: &axum::routing::RouterIntoService<Body>,
         id: &str,
