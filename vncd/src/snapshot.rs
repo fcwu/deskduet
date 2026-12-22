@@ -192,6 +192,22 @@ pub async fn pages(port: u16) -> Result<Vec<Page>> {
         .collect())
 }
 
+/// Open a blank tab.
+pub async fn open_tab(port: u16) -> Result<Page> {
+    let mut c = Conn::open(port).await?;
+    let r = c
+        .call("Target.createTarget", json!({"url": "about:blank"}), None)
+        .await?;
+    let id = r["targetId"]
+        .as_str()
+        .ok_or_else(|| anyhow!("Chromium opened no tab"))?;
+    Ok(Page {
+        id: id.to_string(),
+        title: String::new(),
+        url: "about:blank".into(),
+    })
+}
+
 /// What a ref points at.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Ref {
@@ -297,6 +313,30 @@ impl Snapshots {
 
     pub fn invalidate(&self) {
         self.0.lock().unwrap().epoch += 1;
+    }
+
+    /// The name of the element `r` points at, when the ref is usable.
+    pub fn name_of(&self, snapshot: Option<&str>, r: &str) -> Option<String> {
+        self.find(snapshot, r).ok().map(|(_, t)| t.name)
+    }
+
+    /// Keep a snapshot of page `page` with refs of (ref, role, name).
+    #[cfg(test)]
+    pub fn remember(&self, page: &str, refs: &[(&str, &str, &str)]) -> String {
+        let refs = refs
+            .iter()
+            .enumerate()
+            .map(|(i, (k, role, name))| {
+                let r = Ref {
+                    target: page.into(),
+                    backend: i as i64,
+                    role: (*role).into(),
+                    name: (*name).into(),
+                };
+                ((*k).to_string(), r)
+            })
+            .collect();
+        self.keep(page.into(), refs, HashMap::new())
     }
 
     /// The snapshot and target of `r`, from `snapshot` or the latest.
