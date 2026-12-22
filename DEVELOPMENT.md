@@ -61,6 +61,12 @@ docker restart ubuntu-desktop-test
 
 Set `VNCD_LOG=debug` for more log output.
 
+## Check a change
+
+Unit tests do not show that a feature works in the image. Build the image, run it and drive the feature as [`skills/verify-deskduet`](skills/verify-deskduet/SKILL.md) describes; [`docs/feature-map`](docs/feature-map/README.md) lists, area by area, how to reach each feature and what makes a check pass falsely. Write the pull request's test section from the area files you drove and attach the evidence.
+
+A change to the page, an environment variable, an endpoint or an MCP tool updates its area file in the same pull request; a new area gets a new file and a line in the map's README.
+
 ## Release
 
 Work lands on `main`. CI builds and smoke-tests every image on each push to `main` and on pull requests, without publishing. To release, tag a commit on `main` with the version and push the tag:
