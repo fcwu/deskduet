@@ -510,8 +510,9 @@ For routine flows the agent can send several steps at once with `browser_run`, f
 ]}
 ```
 
-- The run stops at a checkpoint, with the page as a snapshot, when an element is missing or more than one matches, when the page moves to a site the run did not name, or when an assertion fails.
-- A click on something that looks destructive, such as Delete, Pay, Buy or Place order, waits for your approval.
+- `click`, `fill` and `assert` wait up to 5 seconds for their element, longer with `timeout_ms`. For a result that takes longer, such as a report that is generated after a click, the agent adds `{"wait_for": {"text": "Report ready", "timeout_ms": 60000}}`.
+- The run stops at a checkpoint, with the page as a snapshot, when an element is still missing after the wait or more than one matches, when the page moves to a site the run did not name, or when an assertion fails.
+- A step the agent marks `"ask": true` waits for your approval. The tool tells the agent to mark every step that submits, pays, deletes or publishes; `APPROVAL_REQUIRED` makes clicks or fills wait whatever the agent marks.
 - A sign-in page, a captcha or a `handoff` step is handed to you: a card says what the agent needs. Take over, do it, and hand back, or press Done; "I will not" tells the agent to stop. The agent waits with `browser_wait`.
 - Running the same steps again with the same `run_id` skips steps that already acted, so a resumed run does not save or submit twice.
 

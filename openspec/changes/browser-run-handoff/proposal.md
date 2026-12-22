@@ -4,9 +4,9 @@ With snapshots and refs an agent spends one model turn per click. Routine web fl
 
 ## What Changes
 
-- MCP `browser_run`: declarative steps that find elements by role and name in a fresh snapshot: `goto`, `wait_for`, `click`, `fill`, `extract`, `assert`, `handoff`.
+- MCP `browser_run`: declarative steps that find elements by role and name in a fresh snapshot: `goto`, `wait_for`, `click`, `fill`, `extract`, `assert`, `handoff`, each with its own schema in `tools/list`. `click`, `fill` and `assert` wait a few seconds for their element, so a page that updates after a click needs no extra step.
 - A run stops at a checkpoint, with the step index, the reason and the page as a snapshot, when an element is missing or more than one matches, when the page moved to a site the run did not name, or when an assertion fails.
-- A click on an element whose name looks destructive (delete, pay, buy, place order, transfer and the like), or a step `APPROVAL_REQUIRED` names, stops for an exact-call approval bound to the run, step, step text and URL.
+- A step the agent marks `"ask": true`, or one `APPROVAL_REQUIRED` names, stops for an exact-call approval bound to the run, step, step text and URL.
 - A sign-in page, a captcha, or a `handoff` step asks the person: the run returns `waiting_human` with a handoff id, the page shows a card, and the person finishes by handing back control or pressing Done, or refuses with "I will not". MCP `browser_wait` waits for that.
 - Steps that act are journaled under `<run_id>:<step>`; running the same steps again with the same `run_id` does not repeat steps that already acted. Hand back retires every ref, so runs find elements again after it.
 

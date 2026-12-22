@@ -504,8 +504,9 @@ snap_3 of tab 141E3D57… "Sign in" https://example.com/login
 ]}
 ```
 
-- 找不到元素或有多個符合、頁面跳到 run 沒列出的網站、assert 不成立時，run 停在 checkpoint，並附上當下頁面的 snapshot。
-- 點擊看起來有破壞性的東西（例如 Delete、Pay、Buy、Place order）前，會等你核准。
+- `click`、`fill`、`assert` 會等元素出現最多 5 秒，用 `timeout_ms` 可以等更久。按下後要更久才會出現的結果，例如報表產生完成，agent 會加一步 `{"wait_for": {"text": "Report ready", "timeout_ms": 60000}}`。
+- 等完仍找不到元素或有多個符合、頁面跳到 run 沒列出的網站、assert 不成立時，run 停在 checkpoint，並附上當下頁面的 snapshot。
+- agent 標了 `"ask": true` 的步驟會先等你核准。工具說明要求 agent 把送出、付款、刪除或對外發布的步驟都標上；`APPROVAL_REQUIRED` 則不論 agent 有沒有標，都讓點擊或填寫等你核准。
 - 登入頁、captcha 或 `handoff` 步驟會交給你：卡片寫著 agent 需要你做什麼。接手、做完、交還，或按 Done；按「I will not」則告訴 agent 停下。agent 用 `browser_wait` 等待。
 - 用同一個 `run_id` 重送同樣的步驟時，已經做過的動作會跳過，所以續跑不會重複儲存或送出。
 
