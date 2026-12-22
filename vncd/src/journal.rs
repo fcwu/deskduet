@@ -52,6 +52,9 @@ pub struct Record {
     pub idempotency_key: Option<String>,
     /// The MCP tool, or `input` for `POST /api/input`.
     pub tool: String,
+    /// The agent token's label; `None` for the web password or no password.
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub agent: Option<String>,
     /// MD5 of the arguments as canonical JSON.
     pub args_md5: String,
     #[serde(skip_serializing_if = "Option::is_none", default)]
@@ -77,7 +80,7 @@ pub enum Begin {
     /// Run it; finish it with this id.
     Run(String),
     /// It ran before for the same key: answer with its result.
-    Replay(Record),
+    Replay(Box<Record>),
     /// Do not run it.
     Refuse(String),
 }
@@ -227,6 +230,7 @@ impl Journal {
         args: &Value,
         key: Option<&str>,
         observation_id: Option<&str>,
+        agent: Option<&str>,
         now_ms: u64,
     ) -> Begin {
         if let Some(k) = key
@@ -250,7 +254,7 @@ impl Journal {
                 ));
             }
             match old.state {
-                State::Confirmed => return Begin::Replay(old.clone()),
+                State::Confirmed => return Begin::Replay(Box::new(old.clone())),
                 // It did not change the desktop as far as vncd knows: the
                 // key may be used again.
                 State::Failed => {}
@@ -284,6 +288,7 @@ impl Journal {
             action_id: format!("{PREFIX}{}", inner.next),
             idempotency_key: key.map(String::from),
             tool: tool.to_string(),
+            agent: agent.map(String::from),
             args_md5: md5,
             observation_id: observation_id.map(String::from),
             state: State::Dispatched,
@@ -370,7 +375,7 @@ mod tests {
     use serde_json::json;
 
     fn run(j: &Journal, args: Value, key: Option<&str>) -> Begin {
-        j.begin("click", &args, key, Some("obs_1"), 10)
+        j.begin("click", &args, key, Some("obs_1"), None, 10)
     }
 
     #[test]

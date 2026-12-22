@@ -295,6 +295,46 @@ Every action that changes the desktop, an MCP `click`, `move`, `drag`, `scroll`,
 
 The journal keeps the 500 newest actions in `journal.jsonl` under `VNCD_STATE_DIR`. It holds tools, ids, states and summaries; typed text and file contents are kept only in the results of actions with a key, at most 16 KiB each.
 
+### Agent tokens
+
+The web password opens everything: the page, every MCP tool, `exec`, files and Chromium with its cookies. Give agents tokens instead. Open the dock settings, choose Agent tokens, and make one per agent with only the scopes it needs:
+
+| Scope | Opens | MCP tools | Can act as you |
+|---|---|---|---|
+| `desktop:observe` | Screenshots, the window list, waiting for the screen, the action journal | `screenshot`, `list_windows`, `wait`, `actions` |  |
+| `desktop:act` | Mouse and keyboard on the desktop, typing into a terminal included | `click`, `move`, `drag`, `scroll`, `key`, `type`, `resolve_action` | yes |
+| `browser:cdp` | The Browser API at `/api/browser`: all of Chromium, its cookies and saved passwords included | — | yes |
+| `exec` | Commands as the desktop user | `exec` | yes |
+| `file:read` | Read files in the home | `read_file` |  |
+| `file:write` | Write files in the home, startup scripts such as `.bashrc` included | `write_file` | yes |
+| `clipboard:read` | Read the clipboard | `clipboard_get` |  |
+| `clipboard:write` | Set the clipboard | `clipboard_set` |  |
+
+"Can act as you": on a root desktop or with the default `PASSWORD`, these scopes can reach the web password, so the agent can act as you. See below.
+
+```shell
+claude mcp add --transport http desktop http://localhost:6080/api/mcp \
+  --header "Authorization: Bearer ddt_1a2b3c4d_..."
+```
+
+- A token opens only the agent API. It cannot open the page, take over or hand back, or manage tokens.
+- MCP lists only the tools a token allows; other calls get an error naming the missing scope, and HTTP answers `403`.
+- Tokens can expire. Revoking one on the same page cuts its agent off at once, open CDP connections included.
+- The journal records which token acted.
+- The same over HTTP: `GET /api/tokens`, `POST /api/tokens` with `{"label": "...", "scopes": [...], "expires_in_hours": 24}`, `DELETE /api/tokens/<id>`, with the web password.
+
+Tokens need `WEB_PASSWORD`; without it the agent API is open to everybody anyway. They are kept in `tokens.json` under `VNCD_STATE_DIR`, hashed; the token itself is shown once.
+
+Tokens hold an agent back only when the desktop user cannot read the web password. A token with `desktop:act` can type into a terminal, so it can do what `exec` does. Run the desktop as another user with its own sudo password:
+
+```bash
+docker run -p 6080:80 -e WEB_PASSWORD=secret -e USER=doro -e PASSWORD=sudo-secret -e AGENT_API=true ghcr.io/fcwu/deskduet
+```
+
+- With `USER` left at `root`, a root terminal reads the web password. Only a token that cannot type, run commands, write files or use raw CDP stays limited.
+- With `PASSWORD` left at `ubuntu`, the agent can guess the sudo password and become root.
+- In both cases vncd logs a warning when a token is made, and the Agent tokens page shows it.
+
 ### A desktop for a person or for an agent
 
 DeskDuet has two uses, and `MODE` picks the defaults for each. Settings you give yourself always win, and `MODE` does not turn the agent API on or off; that stays `AGENT_API`.

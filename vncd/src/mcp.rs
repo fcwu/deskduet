@@ -55,6 +55,20 @@ fn pair() -> Value {
 }
 
 /// Every tool takes `note`, the agent's reason, for the action log.
+/// The tools `grant` may call.
+pub fn tools_for(grant: &crate::tokens::Grant) -> Value {
+    let mut all = tools();
+    if let Some(list) = all.as_array_mut() {
+        list.retain(|t| {
+            t["name"]
+                .as_str()
+                .and_then(crate::tokens::Scope::for_tool)
+                .is_none_or(|s| grant.allows(s))
+        });
+    }
+    all
+}
+
 pub fn tools() -> Value {
     let mut tools = tool_list();
     if let Some(list) = tools.as_array_mut() {
@@ -255,7 +269,12 @@ fn tool_error(message: String) -> Value {
 
 /// Handle one JSON-RPC message. `None` means it was a notification or a
 /// response and gets no reply (HTTP 202).
-pub async fn handle(state: Arc<AppState>, body: &[u8]) -> Option<Value> {
+/// Handle one JSON-RPC message from a client with `grant`.
+pub async fn handle(
+    state: Arc<AppState>,
+    body: &[u8],
+    grant: &crate::tokens::Grant,
+) -> Option<Value> {
     let msg: Value = match serde_json::from_slice(body) {
         Ok(v) => v,
         Err(e) => return Some(error(Value::Null, PARSE_ERROR, &e.to_string())),
@@ -290,13 +309,24 @@ pub async fn handle(state: Arc<AppState>, body: &[u8]) -> Option<Value> {
             )
         }
         "ping" => result(id, json!({})),
-        "tools/list" => result(id, json!({"tools": tools()})),
+        "tools/list" => result(id, json!({"tools": tools_for(grant)})),
         "tools/call" => {
             let Some(name) = params.get("name").and_then(Value::as_str) else {
                 return Some(error(id, INVALID_PARAMS, "missing tool name"));
             };
             let args = params.get("arguments").cloned().unwrap_or(json!({}));
-            match call(state, name, args).await {
+            if let Some(scope) = crate::tokens::Scope::for_tool(name)
+                && !grant.allows(scope)
+            {
+                return Some(result(
+                    id,
+                    tool_error(format!(
+                        "This agent token does not allow {}; ask the person for a token with that scope",
+                        scope.name()
+                    )),
+                ));
+            }
+            match call(state, name, args, grant.label()).await {
                 Some(r) => result(id, r),
                 None => error(id, INVALID_PARAMS, &format!("unknown tool {name:?}")),
             }
@@ -488,7 +518,12 @@ pub const SIDE_EFFECTS: &[&str] = &[
 
 /// Run a tool, through the journal when it changes the desktop. `None`
 /// for an unknown tool.
-async fn call(state: Arc<AppState>, name: &str, mut args: Value) -> Option<Value> {
+async fn call(
+    state: Arc<AppState>,
+    name: &str,
+    mut args: Value,
+    agent: Option<&str>,
+) -> Option<Value> {
     use crate::journal::{Begin, State};
     match name {
         "actions" => return Some(actions_tool(&state, args)),
@@ -520,10 +555,12 @@ async fn call(state: Arc<AppState>, name: &str, mut args: Value) -> Option<Value
         &what,
         key.as_deref(),
         observation.as_deref(),
+        agent,
         record::now_ms(),
     ) {
         Begin::Run(id) => id,
         Begin::Replay(r) => {
+            let r = *r;
             let mut v = r.result.unwrap_or_else(|| {
                 text(format!(
                     "{} already ran with this idempotency_key: {}",

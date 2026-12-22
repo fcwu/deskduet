@@ -248,6 +248,10 @@ wrap.innerHTML = `
       <div>${esc(_('View only'))}</div>
       <button class="vncd_dock_sw" data-setting="noVNC_setting_view_only"></button>
     </div>
+    <div class="vncd_dock_row" data-row="tokens" hidden>
+      <div>${esc(_('Agent tokens'))}</div>
+      <button data-action="tokens" title="${esc(_('Keys for agents that open only part of the agent API'))}">${esc(_('Manage'))}</button>
+    </div>
     <div class="vncd_dock_row" data-row="logout" hidden>
       <button class="vncd_dock_danger" data-action="logout">${esc(_('Log out'))}</button>
     </div>
@@ -623,6 +627,9 @@ const actions = {
     sync();
   },
   control: () => setControl(agent.takenOver ? 'agent' : 'person'),
+  tokens: () => {
+    window.open(new URL('../../tokens.html', location.href).toString(), '_blank', 'noopener');
+  },
   logout: async () => {
     closePops();
     try {
@@ -709,6 +716,7 @@ let stateSeen = false;
 
 function onState(d) {
   if (d.config.webPassword) wrap.querySelector('[data-row=logout]').hidden = false;
+  if (d.config.webPassword && d.config.agentApi !== false) wrap.querySelector('[data-row=tokens]').hidden = false;
   agent.controlled = d.config.mode === 'agent';
   if (!agent.switching) agent.takenOver = d.control === 'person';
   const a = d.agentAction;
