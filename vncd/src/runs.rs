@@ -17,7 +17,6 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use tokio::sync::watch;
 
-use crate::approvals::looks_destructive;
 use crate::mcp::InputGate;
 use crate::state::AppState;
 
@@ -25,6 +24,10 @@ pub const HANDOFF_PREFIX: &str = "hnd_";
 const KEEP: usize = 32;
 pub const MAX_STEPS: usize = 50;
 const WAIT_DEFAULT_MS: u64 = 10_000;
+/// How long `click`, `fill` and `assert` wait for their element by default.
+const FIND_WAIT_MS: u64 = 5_000;
+/// The longest any step waits.
+const WAIT_MAX_MS: u64 = 120_000;
 const LOAD_WAIT: Duration = Duration::from_secs(20);
 
 const CAPTCHA: &[&str] = &["captcha", "i'm not a robot", "verify you are human"];
@@ -256,6 +259,85 @@ impl Outcome {
     }
 }
 
+/// When a `click`, `fill` or `assert` stops waiting for its element.
+fn deadline(arg: &Value) -> tokio::time::Instant {
+    let ms = arg["timeout_ms"]
+        .as_u64()
+        .unwrap_or(FIND_WAIT_MS)
+        .min(WAIT_MAX_MS);
+    tokio::time::Instant::now() + Duration::from_millis(ms)
+}
+
+/// The JSON Schema of one step, for `tools/list`.
+pub fn step_schema() -> Value {
+    let role = json!({"type": "string", "description": "ARIA role as browser_snapshot shows it, such as button, link, textbox or checkbox"});
+    let name = json!({"type": "string", "description": "Accessible name: an equal name, ignoring case, else names that contain it"});
+    let wait = |default: u64, what: &str| json!({"type": "integer", "minimum": 0, "maximum": WAIT_MAX_MS, "default": default, "description": what});
+    let find_wait = wait(
+        FIND_WAIT_MS,
+        "How long to wait for the element to appear, in ms",
+    );
+    let element = |extra: Value| {
+        let mut props = json!({"role": role, "name": name, "timeout_ms": find_wait});
+        if let (Some(p), Some(e)) = (props.as_object_mut(), extra.as_object()) {
+            p.extend(e.clone());
+        }
+        props
+    };
+    let kinds = [
+        (
+            "goto",
+            json!({"type": "string", "description": "A URL to load in the tab"}),
+        ),
+        (
+            "wait_for",
+            json!({"type": "object", "description": "Wait until text or an element shows, e.g. the result of a click that the page shows later",
+                "properties": {"text": {"type": "string"}, "role": role, "name": name,
+                    "timeout_ms": wait(WAIT_DEFAULT_MS, "How long to wait, in ms")}}),
+        ),
+        (
+            "click",
+            json!({"type": "object", "properties": element(json!({})), "required": ["name"]}),
+        ),
+        (
+            "fill",
+            json!({"type": "object", "properties": element(json!({"text": {"type": "string", "description": "Replaces the field's content"}})), "required": ["name", "text"]}),
+        ),
+        (
+            "extract",
+            json!({"type": "object", "description": "Return the lines of the snapshot that match role and name; the whole snapshot when both are left out",
+                "properties": {"role": role, "name": name}}),
+        ),
+        (
+            "assert",
+            json!({"type": "object", "description": "Check that text or an element is on the page, or with absent true that it is not; waits up to timeout_ms for it to hold",
+                "properties": element(json!({"text": {"type": "string"}, "absent": {"type": "boolean", "default": false}}))}),
+        ),
+        (
+            "handoff",
+            json!({"type": "string", "description": "Why the person must do this part, shown on their screen"}),
+        ),
+    ];
+    let common = json!({
+        "note": {"type": "string", "description": "Why you take this step, for the person"},
+        "ask": {"type": "boolean", "default": false, "description": "Wait for the person's approval before this step. Set it on every step that cannot be undone: one that submits, sends, pays, buys, deletes, publishes, or changes an account or settings"},
+    });
+    let one_of: Vec<Value> = kinds
+        .into_iter()
+        .map(|(k, v)| {
+            let mut props = common.clone();
+            props[k] = v;
+            json!({"type": "object", "properties": props, "required": [k], "additionalProperties": false})
+        })
+        .collect();
+    json!({"type": "object", "oneOf": one_of})
+}
+
+/// The agent marked the step `"ask": true`: the person approves it first.
+fn asks(spec: &Value) -> bool {
+    spec["ask"] == true
+}
+
 fn origin(url: &str) -> String {
     match url.split_once("://") {
         Some((scheme, r)) => format!(
@@ -461,41 +543,54 @@ impl Run<'_> {
     }
 
     /// The one ref of the latest snapshot that matches, or why there is
-    /// none.
+    /// none. Waits up to the step's `timeout_ms` for the element to appear;
+    /// more than one match stops at once.
     async fn find(&self, spec: &Value) -> Result<(String, String, crate::snapshot::Ref), Stop> {
         let (role, name) = target(spec).map_err(|e| Stop::At(Status::Failed, e))?;
         let page = self.page.clone().unwrap_or_default();
-        let t = self
-            .snap(&page)
-            .await
-            .map_err(|e| Stop::At(Status::Failed, e))?;
-        let found = self.state.snapshots.matching(&t.id, role.as_deref(), &name);
-        match found.len() {
-            1 => {
-                let (r, target) = found.into_iter().next().expect("one");
-                Ok((t.id, r, target))
+        let deadline = deadline(spec);
+        loop {
+            let t = self
+                .snap(&page)
+                .await
+                .map_err(|e| Stop::At(Status::Failed, e))?;
+            let found = self.state.snapshots.matching(&t.id, role.as_deref(), &name);
+            match found.len() {
+                1 => {
+                    let (r, target) = found.into_iter().next().expect("one");
+                    return Ok((t.id, r, target));
+                }
+                0 if tokio::time::Instant::now() < deadline => {}
+                0 => {
+                    return Err(match self.person_needed(&t.text).await {
+                        Some(why) => self.handoff(why, &t.page.url),
+                        None => Stop::At(
+                            Status::Checkpoint,
+                            format!(
+                                "no element {}\"{name}\" on the page",
+                                role.map(|r| r + " ").unwrap_or_default()
+                            ),
+                        ),
+                    });
+                }
+                n => {
+                    return Err(Stop::At(
+                        Status::Checkpoint,
+                        format!(
+                            "{n} elements match \"{name}\": {}; give a role or the full name",
+                            found
+                                .iter()
+                                .map(|(r, t)| format!("{} \"{}\" [{r}]", t.role, t.name))
+                                .collect::<Vec<_>>()
+                                .join(", ")
+                        ),
+                    ));
+                }
             }
-            0 => Err(match self.person_needed(&t.text).await {
-                Some(why) => self.handoff(why, &t.page.url),
-                None => Stop::At(
-                    Status::Checkpoint,
-                    format!(
-                        "no element {}\"{name}\" on the page",
-                        role.map(|r| r + " ").unwrap_or_default()
-                    ),
-                ),
-            }),
-            n => Err(Stop::At(
-                Status::Checkpoint,
-                format!(
-                    "{n} elements match \"{name}\": {}; give a role or the full name",
-                    found
-                        .iter()
-                        .map(|(r, t)| format!("{} \"{}\" [{r}]", t.role, t.name))
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                ),
-            )),
+            if self.state.taken_over() {
+                return Err(Stop::At(Status::TakenOver, "the person took over".into()));
+            }
+            tokio::time::sleep(Duration::from_millis(250)).await;
         }
     }
 
@@ -508,6 +603,42 @@ impl Run<'_> {
         Stop::Handoff(h.id, why.to_string())
     }
 
+    /// Stop for the person's approval of step `i`, or spend the approval
+    /// the run was given for it.
+    async fn approve(&mut self, i: usize, spec: &Value, reason: String) -> Result<(), Stop> {
+        let url = self.page().await.map(|p| p.url).unwrap_or_default();
+        let what = json!({"run_id": self.run_id, "step": i, "spec": spec, "url": url});
+        let md5 = crate::journal::fingerprint("browser_run", &what);
+        if let Some(id) = self.approval_id.take() {
+            let used =
+                self.state
+                    .approvals
+                    .consume(&id, "browser_run", &md5, crate::record::now_ms());
+            self.state.notify();
+            return used
+                .map(|_| ())
+                .map_err(|e| Stop::At(Status::Checkpoint, e.message(&id)));
+        }
+        let asked = self.state.approvals.request(
+            crate::approvals::Ask {
+                tool: "browser_run".into(),
+                arguments: what,
+                args_md5: md5,
+                targets: vec![],
+                observation_id: None,
+                reason: reason.clone(),
+                note: spec["note"].as_str().map(String::from),
+                agent: self.agent.map(String::from),
+            },
+            crate::record::now_ms(),
+        );
+        self.state.notify();
+        Err(match asked {
+            Ok(a) => Stop::Approval(a.id, reason),
+            Err(e) => Stop::At(Status::Checkpoint, e),
+        })
+    }
+
     async fn one(
         &mut self,
         i: usize,
@@ -518,9 +649,13 @@ impl Run<'_> {
         let page = self.page.clone().unwrap_or_default();
         let kind = spec
             .as_object()
-            .and_then(|o| o.keys().find(|k| *k != "note").cloned())
+            .and_then(|o| o.keys().find(|k| *k != "note" && *k != "ask").cloned())
             .unwrap_or_default();
         let arg = &spec[&kind];
+        if asks(spec) {
+            self.approve(i, spec, format!("the agent asked before this {kind} step"))
+                .await?;
+        }
         match kind.as_str() {
             "goto" => {
                 let url = arg.as_str().unwrap_or("").to_string();
@@ -536,59 +671,11 @@ impl Run<'_> {
                 .await
             }
             "click" | "fill" => {
-                let (snap, r, target) = self.find(arg).await?;
-                let policy = &self.state.cfg.approval_required;
-                let needs = (kind == "click" && looks_destructive(&target.name))
-                    || policy.contains(if kind == "click" {
-                        "browser_click_ref"
-                    } else {
-                        "browser_fill_ref"
-                    });
-                if needs {
-                    let url = self.page().await.map(|p| p.url).unwrap_or_default();
-                    let what = json!({"run_id": self.run_id, "step": i, "spec": spec, "url": url});
-                    match self.approval_id.take() {
-                        Some(id) => {
-                            let used = self.state.approvals.consume(
-                                &id,
-                                "browser_run",
-                                &crate::journal::fingerprint("browser_run", &what),
-                                crate::record::now_ms(),
-                            );
-                            self.state.notify();
-                            if let Err(e) = used {
-                                return Err(Stop::At(Status::Checkpoint, e.message(&id)));
-                            }
-                        }
-                        None => {
-                            let reason = if looks_destructive(&target.name) {
-                                format!(
-                                    "the step {kind}s \"{}\", which looks destructive",
-                                    target.name
-                                )
-                            } else {
-                                format!("APPROVAL_REQUIRED names browser_{kind}_ref")
-                            };
-                            let asked = self.state.approvals.request(
-                                crate::approvals::Ask {
-                                    tool: "browser_run".into(),
-                                    arguments: what.clone(),
-                                    args_md5: crate::journal::fingerprint("browser_run", &what),
-                                    targets: vec![],
-                                    observation_id: None,
-                                    reason: reason.clone(),
-                                    note: spec["note"].as_str().map(String::from),
-                                    agent: self.agent.map(String::from),
-                                },
-                                crate::record::now_ms(),
-                            );
-                            self.state.notify();
-                            return Err(match asked {
-                                Ok(a) => Stop::Approval(a.id, reason),
-                                Err(e) => Stop::At(Status::Checkpoint, e),
-                            });
-                        }
-                    }
+                let (snap, r, _) = self.find(arg).await?;
+                let tool = format!("browser_{kind}_ref");
+                if !asks(spec) && self.state.cfg.approval_required.contains(&tool) {
+                    self.approve(i, spec, format!("APPROVAL_REQUIRED names {tool}"))
+                        .await?;
                 }
                 let snaps = &self.state.snapshots;
                 if kind == "click" {
@@ -612,7 +699,7 @@ impl Run<'_> {
                 let ms = arg["timeout_ms"]
                     .as_u64()
                     .unwrap_or(WAIT_DEFAULT_MS)
-                    .min(120_000);
+                    .min(WAIT_MAX_MS);
                 let deadline = tokio::time::Instant::now() + Duration::from_millis(ms);
                 loop {
                     let t = self
@@ -673,32 +760,42 @@ impl Run<'_> {
                 Ok(())
             }
             "assert" => {
-                let t = self
-                    .snap(&page)
-                    .await
-                    .map_err(|e| Stop::At(Status::Failed, e))?;
-                let present = match arg["text"].as_str() {
-                    Some(text) => t.text.to_lowercase().contains(&text.to_lowercase()),
-                    None => {
-                        let (role, name) = target(arg).map_err(|e| Stop::At(Status::Failed, e))?;
-                        !self
-                            .state
-                            .snapshots
-                            .matching(&t.id, role.as_deref(), &name)
-                            .is_empty()
-                    }
-                };
                 let absent = arg["absent"] == true;
-                if present == absent {
-                    return Err(Stop::At(
-                        Status::Checkpoint,
-                        format!(
-                            "assertion failed: {arg} is {}",
-                            if present { "on the page" } else { "missing" }
-                        ),
-                    ));
+                let deadline = deadline(arg);
+                loop {
+                    let t = self
+                        .snap(&page)
+                        .await
+                        .map_err(|e| Stop::At(Status::Failed, e))?;
+                    let present = match arg["text"].as_str() {
+                        Some(text) => t.text.to_lowercase().contains(&text.to_lowercase()),
+                        None => {
+                            let (role, name) =
+                                target(arg).map_err(|e| Stop::At(Status::Failed, e))?;
+                            !self
+                                .state
+                                .snapshots
+                                .matching(&t.id, role.as_deref(), &name)
+                                .is_empty()
+                        }
+                    };
+                    if present != absent {
+                        return Ok(());
+                    }
+                    if tokio::time::Instant::now() >= deadline {
+                        return Err(Stop::At(
+                            Status::Checkpoint,
+                            format!(
+                                "assertion failed: {arg} is {}",
+                                if present { "on the page" } else { "missing" }
+                            ),
+                        ));
+                    }
+                    if self.state.taken_over() {
+                        return Err(Stop::At(Status::TakenOver, "the person took over".into()));
+                    }
+                    tokio::time::sleep(Duration::from_millis(250)).await;
                 }
-                Ok(())
             }
             "handoff" => {
                 let why = arg
@@ -737,6 +834,31 @@ impl Handoffs {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_step_kind_has_a_schema_with_ask() {
+        let s = step_schema();
+        let kinds: Vec<&str> = s["oneOf"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|k| {
+                assert_eq!(k["properties"]["ask"]["type"], "boolean");
+                assert_eq!(k["additionalProperties"], false);
+                k["required"][0].as_str().unwrap()
+            })
+            .collect();
+        assert_eq!(
+            kinds,
+            [
+                "goto", "wait_for", "click", "fill", "extract", "assert", "handoff"
+            ]
+        );
+        let click = &s["oneOf"][2]["properties"]["click"]["properties"];
+        assert_eq!(click["timeout_ms"]["default"], FIND_WAIT_MS);
+        assert!(asks(&json!({"click": {"name": "Pay"}, "ask": true})));
+        assert!(!asks(&json!({"click": {"name": "Pay"}})));
+    }
 
     #[test]
     fn origins() {

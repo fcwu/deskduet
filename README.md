@@ -493,7 +493,7 @@ snap_3 of tab 141E3D57… "Sign in" https://example.com/login
 - A ref works only from the latest snapshot of its tab, and only while the element keeps its role and name. Control changing hands retires every ref.
 - A click scrolls the element into view and is refused when something covers it; it sends real mouse events. A fill replaces the field's text as typed input.
 - Clicks and fills go through the action journal, stop on a take over, can need approval through `APPROVAL_REQUIRED`, and show in the activity log.
-- A click on a control whose name says delete, remove, pay, buy, checkout, transfer, unsubscribe or similar waits for your approval even when `APPROVAL_REQUIRED` is empty.
+- The agent decides which clicks to ask you about: the tool tells it to call `request_approval` before a click that submits, pays, deletes or publishes. To make every click wait, add `browser_click_ref` to `APPROVAL_REQUIRED`.
 
 On a page with nested and cross-site iframes, shadow roots, a portal and a virtualized list, a snapshot was about half the size of Playwright MCP's and took 9 ms against about 245 ms.
 
@@ -510,8 +510,9 @@ For routine flows the agent can send several steps at once with `browser_run`, f
 ]}
 ```
 
-- The run stops at a checkpoint, with the page as a snapshot, when an element is missing or more than one matches, when the page moves to a site the run did not name, or when an assertion fails.
-- A click on something that looks destructive, such as Delete, Pay, Buy or Place order, waits for your approval.
+- `click`, `fill` and `assert` wait up to 5 seconds for their element, longer with `timeout_ms`. For a result that takes longer, such as a report that is generated after a click, the agent adds `{"wait_for": {"text": "Report ready", "timeout_ms": 60000}}`.
+- The run stops at a checkpoint, with the page as a snapshot, when an element is still missing after the wait or more than one matches, when the page moves to a site the run did not name, or when an assertion fails.
+- A step the agent marks `"ask": true` waits for your approval. The tool tells the agent to mark every step that submits, pays, deletes or publishes; `APPROVAL_REQUIRED` makes clicks or fills wait whatever the agent marks.
 - A sign-in page, a captcha or a `handoff` step is handed to you: a card says what the agent needs. Take over, do it, and hand back, or press Done; "I will not" tells the agent to stop. The agent waits with `browser_wait`.
 - Running the same steps again with the same `run_id` skips steps that already acted, so a resumed run does not save or submit twice.
 

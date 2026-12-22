@@ -245,7 +245,7 @@ fn tool_list() -> Value {
         },
         {
             "name": "browser_click_ref",
-            "description": "Click an element of the latest browser snapshot by its ref, with real mouse events. Refused when the element changed, moved under something else, or a newer snapshot exists: take a new snapshot.",
+            "description": "Click an element of the latest browser snapshot by its ref, with real mouse events. Refused when the element changed, moved under something else, or a newer snapshot exists: take a new snapshot. Before a click that cannot be undone, such as one that submits, pays, deletes or publishes, get the person's approval with request_approval.",
             "inputSchema": {"type": "object", "properties": {
                 "task": {"type": "string", "description": "A browser task id from browser_task_start: act only in that task's tabs"},
                 "ref": {"type": "string"},
@@ -264,10 +264,10 @@ fn tool_list() -> Value {
         },
         {
             "name": "browser_run",
-            "description": "Run browser steps in the tab, finding elements by role and name: {\"goto\": url}, {\"wait_for\": {\"text\"|\"role\"+\"name\", \"timeout_ms\"}}, {\"click\": {\"role\", \"name\"}}, {\"fill\": {\"role\", \"name\", \"text\"}}, {\"extract\": {\"role\", \"name\"}}, {\"assert\": {\"text\"|\"role\"+\"name\", \"absent\"}}, {\"handoff\": reason}. Stops at a checkpoint when an element is missing or ambiguous or the page moves to another site, asks the person to approve steps that look destructive, and hands sign-ins, captchas and handoff steps to the person. Run the same steps again with the same run_id and from to resume: steps that already acted are not repeated.",
+            "description": "Run up to 50 browser steps in the tab, finding elements by role and name as browser_snapshot shows them. Each step is one of goto, wait_for, click, fill, extract, assert or handoff (see the step schema). click, fill and assert wait up to 5 s for their element (timeout_ms); when a click starts work whose result the page shows later, such as a spinner and then \"Saved\", add a wait_for step for that result before going on. Mark with \"ask\": true every step that cannot be undone, one that submits, sends, pays, buys, deletes, publishes, or changes an account or settings: the run stops there for the person's approval, then resume with approval_id. The run stops at a checkpoint, with a snapshot, when an element is missing or ambiguous, the page moves to another site or an assertion fails, and hands sign-ins, captchas and handoff steps to the person. Run the same steps again with the same run_id and from to resume: steps that already acted are not repeated.",
             "inputSchema": {"type": "object", "properties": {
                 "task": {"type": "string", "description": "A browser task id from browser_task_start: act only in that task's tabs"},
-                "steps": {"type": "array", "items": {"type": "object"}, "maxItems": crate::runs::MAX_STEPS},
+                "steps": {"type": "array", "items": crate::runs::step_schema(), "minItems": 1, "maxItems": crate::runs::MAX_STEPS},
                 "run_id": {"type": "string", "description": "Name a run to resume it; a new one when left out"},
                 "from": {"type": "integer", "minimum": 0, "default": 0},
                 "approval_id": {"type": "string", "description": "The approval for the step the run stopped at"},
@@ -416,18 +416,6 @@ fn pending_answer(a: &crate::approvals::Approval) -> Value {
     })
 }
 
-/// The name of the control a `browser_click_ref` call aims at, when it
-/// looks destructive.
-fn destructive_target(state: &AppState, tool: &str, args: &Value) -> Option<String> {
-    if tool != "browser_click_ref" {
-        return None;
-    }
-    let name = state
-        .snapshots
-        .name_of(args["snapshot_id"].as_str(), args["ref"].as_str()?)?;
-    crate::approvals::looks_destructive(&name).then_some(name)
-}
-
 /// `None` lets the call run; otherwise the answer that stops it.
 async fn approval_gate(
     state: &Arc<AppState>,
@@ -461,12 +449,10 @@ async fn approval_gate(
         }
         return None;
     }
-    let reason = if state.cfg.approval_required.contains(tool) {
-        format!("APPROVAL_REQUIRED names {tool}")
-    } else {
-        let name = destructive_target(state, tool, args)?;
-        format!("the click aims at \"{name}\", which looks destructive")
-    };
+    if !state.cfg.approval_required.contains(tool) {
+        return None;
+    }
+    let reason = format!("APPROVAL_REQUIRED names {tool}");
     Some(match ask_approval(state, tool, args, reason, agent).await {
         Ok(a) => pending_answer(&a),
         Err(e) => tool_error(e),
