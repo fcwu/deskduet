@@ -493,7 +493,7 @@ snap_3 of tab 141E3D57… "Sign in" https://example.com/login
 - A ref works only from the latest snapshot of its tab, and only while the element keeps its role and name. Control changing hands retires every ref.
 - A click scrolls the element into view and is refused when something covers it; it sends real mouse events. A fill replaces the field's text as typed input.
 - Clicks and fills go through the action journal, stop on a take over, can need approval through `APPROVAL_REQUIRED`, and show in the activity log.
-- A click on a control whose name says delete, remove, pay, buy, checkout, transfer, unsubscribe or similar waits for your approval even when `APPROVAL_REQUIRED` is empty.
+- The agent decides which clicks to ask you about: the tool tells it to call `request_approval` before a click that submits, pays, deletes or publishes. To make every click wait, add `browser_click_ref` to `APPROVAL_REQUIRED`.
 
 On a page with nested and cross-site iframes, shadow roots, a portal and a virtualized list, a snapshot was about half the size of Playwright MCP's and took 9 ms against about 245 ms.
 
