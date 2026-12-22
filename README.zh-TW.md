@@ -487,6 +487,7 @@ snap_3 of tab 141E3D57… "Sign in" https://example.com/login
 - ref 只能用分頁最新那份 snapshot 的，而且元素的 role 與名稱要沒變。控制權換手後，所有 ref 都失效。
 - 點擊會先把元素捲進畫面，被其他東西蓋住時拒絕，並送出真實的滑鼠事件。填寫會以打字的方式取代欄位內容。
 - 點擊與填寫會寫進 action journal、接手時停住、可以透過 `APPROVAL_REQUIRED` 要求核准，也會出現在活動紀錄。
+- 點擊名稱含有刪除、移除、付款、購買、結帳、轉帳、delete、pay、checkout、unsubscribe 等字眼的元素時，即使 `APPROVAL_REQUIRED` 是空的也會先等你核准。
 
 在一個有巢狀與跨站 iframe、shadow root、portal 和虛擬列表的頁面上，snapshot 的大小約是 Playwright MCP 的一半，耗時 9 ms，對方約 245 ms。
 
