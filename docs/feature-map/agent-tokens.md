@@ -2,7 +2,7 @@
 
 Keys that open only part of the agent API, so an agent does not hold the web password.
 
-Specs: web-gateway: Agent tokens, Managing agent tokens, Saying when tokens cannot limit an agent.
+Specs: web-gateway: Agent tokens, Contrast and landmarks, Managing agent tokens, Saying when tokens cannot limit an agent.
 
 ## Sub-features
 

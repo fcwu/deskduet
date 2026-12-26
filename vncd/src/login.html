@@ -20,12 +20,13 @@
     outline: none; }
   input:focus { border-color: #e95420; box-shadow: 0 0 0 3px rgba(233, 84, 32, 0.25); }
   button { width: 100%; margin-top: 16px; padding: 9px; border: 0; border-radius: 9px; font: inherit;
-    font-weight: 500; color: #fff; background: #e95420; cursor: pointer; }
+    font-weight: 500; color: #fff; background: #cc4413; cursor: pointer; }
   button:disabled { opacity: 0.6; cursor: default; }
   #msg { min-height: 18px; margin: 10px 0 0; font-size: 12.5px; color: #ff8a65; }
 </style>
 </head>
 <body>
+<main>
 <form id="f">
   <h1>DeskDuet</h1>
   <label for="pw" id="pwl">Password</label>
@@ -33,6 +34,7 @@
   <button id="go" type="submit">Log in</button>
   <p id="msg" role="alert"></p>
 </form>
+</main>
 <script>
 (() => {
   const zh = /^zh\b/i.test(navigator.language || '');

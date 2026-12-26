@@ -54,6 +54,8 @@ const css = `
 #vncd_dock_wrap button { appearance: none; min-width: 0; margin: 0; font: inherit; color: inherit; }
 #vncd_dock .vncd_dock_b { width: 36px; height: 36px; padding: 0; display: grid; place-items: center;
   border: 0; border-radius: 10px; background: none; cursor: pointer; position: relative; }
+#vncd_dock_wrap :focus-visible, #vncd_dock_notice :focus-visible, #vncd_approvals :focus-visible {
+  outline: 2px solid #fff; outline-offset: 1px; }
 #vncd_dock .vncd_dock_b:hover { background: rgba(255, 255, 255, 0.11); }
 #vncd_dock .vncd_dock_b.vncd_on { background: rgba(255, 255, 255, 0.17); }
 #vncd_dock .vncd_dock_b.vncd_accent { background: #e95420; color: #fff; }
@@ -79,6 +81,8 @@ const css = `
   padding: 8px 0; }
 .vncd_dock_pop .vncd_dock_row[hidden] { display: none; }
 .vncd_dock_pop .vncd_dock_row + .vncd_dock_row { border-top: 1px solid rgba(255, 255, 255, 0.07); }
+.vncd_dock_pop .vncd_dock_row button:not(.vncd_dock_sw):not(.vncd_dock_danger) { padding: 4px 10px;
+  border: 1px solid rgba(255, 255, 255, 0.2); border-radius: 7px; background: rgba(255, 255, 255, 0.08); cursor: pointer; }
 .vncd_dock_pop small { display: block; color: #a9a9b3; font-size: 11.5px; margin-top: 2px; }
 .vncd_dock_sw { width: 34px; height: 20px; border-radius: 10px; background: #4a4b52; position: relative;
   flex: none; cursor: pointer; border: 0; padding: 0; transition: background 0.15s; }
@@ -92,7 +96,7 @@ const css = `
 .vncd_dock_keys button { font: 12px ui-monospace, monospace !important; padding: 6px 10px; border-radius: 7px;
   border: 1px solid rgba(255, 255, 255, 0.16); background: rgba(255, 255, 255, 0.05); cursor: pointer; }
 .vncd_dock_keys button:hover { background: rgba(255, 255, 255, 0.12); }
-.vncd_dock_keys button.vncd_on { background: #e95420; border-color: #e95420; color: #fff; }
+#vncd_dock_wrap .vncd_dock_keys button.vncd_on { background: #cc4413; border-color: #cc4413; color: #fff; }
 .vncd_dock_pop textarea { width: 100%; height: 100px; margin-top: 8px; box-sizing: border-box; resize: vertical;
   background: rgba(0, 0, 0, 0.25); border: 1px solid rgba(255, 255, 255, 0.1); border-radius: 8px;
   color: inherit; font: 12.5px/1.4 ui-monospace, monospace; padding: 8px; }
@@ -117,14 +121,14 @@ const css = `
 #vncd_dock .vncd_dock_pill { flex: none; padding: 4px 10px; border-radius: 8px; border: 0; cursor: pointer;
   background: rgba(255, 255, 255, 0.12); font-size: 12px; font-weight: 500; }
 #vncd_dock .vncd_dock_pill:hover { background: rgba(255, 255, 255, 0.2); }
-#vncd_dock .vncd_dock_pill.vncd_accent { background: #e95420; color: #fff; }
+#vncd_dock .vncd_dock_pill.vncd_accent { background: #cc4413; color: #fff; }
 #vncd_agent_layer { position: fixed; inset: 0; pointer-events: none; z-index: 50; overflow: hidden; }
 #vncd_agent_pointer { position: absolute; left: 0; top: 0; opacity: 0; transition: opacity 0.3s, transform 0.2s ease-out;
   filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.6)); }
 #vncd_agent_pointer.vncd_on { opacity: 1; }
 #vncd_agent_pointer svg { display: block; width: 22px; height: 22px; }
 #vncd_agent_pointer span { position: absolute; left: 18px; top: 18px; padding: 1px 6px; border-radius: 6px;
-  background: #e95420; color: #fff; font: 600 11px/16px Ubuntu, "Noto Sans", system-ui, sans-serif;
+  background: #cc4413; color: #fff; font: 600 11px/16px Ubuntu, "Noto Sans", system-ui, sans-serif;
   white-space: nowrap; }
 .vncd_agent_ripple { position: absolute; width: 48px; height: 48px; margin: -24px 0 0 -24px; border-radius: 50%;
   border: 3px solid #e95420; box-sizing: border-box; animation: vncd_agent_ripple 0.6s ease-out forwards; }
@@ -189,7 +193,7 @@ const approvalCss = `
 #vncd_approvals .vncd_apr_btns { display: flex; gap: 8px; justify-content: flex-end; margin-top: 8px; }
 #vncd_approvals button { appearance: none; font: inherit; padding: 5px 14px; border-radius: 7px; cursor: pointer;
   border: 1px solid rgba(255, 255, 255, 0.2); background: transparent; color: inherit; }
-#vncd_approvals button.vncd_apr_yes { background: #e95420; border-color: #e95420; color: #fff; }
+#vncd_approvals button.vncd_apr_yes { background: #cc4413; border-color: #cc4413; color: #fff; }
 .vncd_apr_target { position: absolute; width: 36px; height: 36px; margin: -18px 0 0 -18px; border-radius: 50%;
   border: 3px dashed #e95420; box-sizing: border-box; pointer-events: none; animation: vncd_apr_spin 3s linear infinite; }
 @keyframes vncd_apr_spin { to { transform: rotate(360deg); } }
@@ -201,7 +205,7 @@ document.head.appendChild(style);
 const wrap = document.createElement('div');
 wrap.id = 'vncd_dock_wrap';
 wrap.innerHTML = `
-  <div id="vncd_dock_handle" role="button" aria-label="${esc(_('Show toolbar'))}"></div>
+  <div id="vncd_dock_handle" aria-hidden="true"></div>
   <div id="vncd_dock" role="toolbar">
     <div class="vncd_dock_status"><span class="vncd_dock_dot"></span><span class="vncd_dock_text"></span></div>
     <div class="vncd_dock_status vncd_dock_agent" hidden>
@@ -364,7 +368,8 @@ function overHandle(x, y) {
 // The dock stays out while an agent works or the person has taken over: it
 // is the agent's status and the way to hand back.
 function mayHide() {
-  return !pinned && !openPop && connected() && !agentWorking() && !agent.takenOver;
+  return !pinned && !openPop && connected() && !agentWorking() && !agent.takenOver &&
+    !wrap.contains(document.activeElement);
 }
 
 function scheduleHide() {
@@ -395,6 +400,24 @@ document.addEventListener('pointerdown', (e) => {
   scheduleHide();
 }, true);
 handle.addEventListener('click', show);
+
+// The keyboard reaches the dock's buttons with Tab from outside the
+// desktop, which keeps Tab for itself. Focus shows a hidden dock and holds
+// it. Escape closes an open popover, and from the dock itself goes back to
+// the desktop.
+wrap.addEventListener('focusin', show);
+wrap.addEventListener('focusout', scheduleHide);
+wrap.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape') return;
+  e.preventDefault();
+  if (openPop) {
+    const opener = control('pop:' + openPop);
+    closePops();
+    opener.focus();
+    if (document.activeElement === opener) return;
+  }
+  if (UI.rfb) UI.rfb.focus();
+});
 
 // ---------------------------------------------------------------------------
 // Popovers
