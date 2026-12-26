@@ -5,7 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Agent tokens · DeskDuet</title>
 <style>
-  :root { color-scheme: light dark; --line: #8884; --muted: #888; --accent: #2f6fde; --danger: #c0392b; }
+  :root { color-scheme: light dark; --line: #8884; --muted: #666; --accent: #2f6fde; --danger: #c0392b; }
+  @media (prefers-color-scheme: dark) { :root { --muted: #aaa; --danger: #ff8a80; } }
   body { font: 14px/1.5 system-ui, sans-serif; max-width: 820px; margin: 32px auto; padding: 0 16px; }
   h1 { font-size: 20px; margin: 0 0 4px; }
   p.lead { color: var(--muted); margin: 0 0 24px; }
@@ -32,6 +33,7 @@
 </style>
 </head>
 <body>
+<main>
 <h1>Agent tokens</h1>
 <p class="lead">Give each agent a token that opens only what it needs, instead of the web password, which opens everything. Agents send it as <code>Authorization: Bearer &lt;token&gt;</code>. A token opens the agent API only: never this page, the desktop page or take over.</p>
 
@@ -58,6 +60,7 @@
     <button class="primary" type="submit">Make token</button>
   </fieldset>
 </form>
+</main>
 
 <script>
 const SCOPES = {

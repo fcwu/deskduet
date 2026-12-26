@@ -2,7 +2,7 @@
 
 How a person or a script reaches the desktop: the page, the web password, sessions, sub-paths and proxies.
 
-Specs: web-gateway: Web client, VNC over WebSocket, Health API, Relative URL root, Reverse proxy, Web password, Login page and sessions, Password credentials for scripts, Login throttling, Log out, Warning when the web side is open. desktop-runtime: Secrets are not inherited.
+Specs: web-gateway: Web client, VNC over WebSocket, Health API, Relative URL root, Reverse proxy, Web password, Login page and sessions, Contrast and landmarks, Password credentials for scripts, Login throttling, Log out, Warning when the web side is open. desktop-runtime: Secrets are not inherited.
 
 ## Sub-features
 

@@ -116,8 +116,8 @@ body.vncd_bar_on #vncFrame { top: var(--vncd-bar-h); height: calc(100% - var(--v
   background: rgba(255, 255, 255, 0.12); }
 #vncd_bar.vncd_compact .vncd_bar_pill { padding: 3px 8px; }
 #vncd_bar .vncd_bar_pill:hover { background: rgba(255, 255, 255, 0.2); }
-#vncd_bar .vncd_bar_pill.vncd_accent { background: #e95420; color: #fff; }
-#vncd_bar .vncd_bar_pill.vncd_accent:hover { background: #f26a3a; }
+#vncd_bar .vncd_bar_pill.vncd_accent { background: #cc4413; color: #fff; }
+#vncd_bar .vncd_bar_pill.vncd_accent:hover { background: #b83c10; }
 #vncd_bar .vncd_bar_pill:disabled { opacity: 0.6; cursor: default; }
 #vncd_bar .vncd_bar_rec { display: flex; align-items: center; gap: 6px; color: #a9a9b3; white-space: nowrap; }
 #vncd_bar .vncd_bar_rec i { width: 9px; height: 9px; border-radius: 50%; border: 1.5px solid #8a8a92;
