@@ -6,6 +6,22 @@
 
 *A desktop for humans and AI, in harmony.*
 
+---
+
+<a href="https://www.infistar.cc/register?aff=B7D7HUFR&ref_source=link" rel="sponsored nofollow"><img src="screenshots/infistar-zh-2x1.png" width="700" alt="DeskDuet × Infistar 無限星河AI"/></a>
+
+<strong>DeskDuet × <a href="https://www.infistar.cc/register?aff=B7D7HUFR&ref_source=link" rel="sponsored nofollow">無限星河AI（Infistar）</a></strong>｜Claude、GPT、Gemini、Grok、DeepSeek 等全家桶，一個 Key，官方價的零頭
+
+- 💥 低至官方 0.1 折，省 99%：同樣的模型，只花官方價的零頭
+- ✅ 官方管道，100% 官方純血模型：不降智、不摻水，每個模型都能驗真
+- ⚡ 上千線路安全冗餘自動切換：一條線出問題馬上換下一條，不再總是報錯
+- 🧩 200+ 個模型、16 個品牌：文字、圖片、影片一個 Key 全搞定
+- 🏆 100+ 頂級開源專案都在推薦，最高 10 萬+ star
+- 🎯 用同一個 API Key 驅動桌面與瀏覽器自動化 AI agent，跑通多模型工作流
+- 🎁 DeskDuet 使用者專屬：透過 <a href="https://www.infistar.cc/register?aff=B7D7HUFR&ref_source=link" rel="sponsored nofollow">無限星河AI（Infistar）</a> 專屬連結註冊直接送 ¥5
+
+---
+
 DeskDuet 把 Ubuntu 或 Debian 桌面裝進 Docker 容器，直接在瀏覽器裡打開。你隨時都能進去看：Wayland 桌面有影像也有聲音，想接手就直接拿滑鼠。
 
 你的 AI agent 同時在同一個桌面上工作，透過 MCP 或 HTTP API 截圖、操作滑鼠鍵盤，也能用 DevTools protocol 操作瀏覽器。它點的每一下你都看得到。
@@ -270,6 +286,38 @@ MCP 也有執行指令、讀寫檔案和剪貼簿的工具，agent 不必在終�
 `exec` 能做的事跟桌面自己的終端機一樣。`AGENT_API=false` 會連同其他 agent API 一起關掉這些工具。
 
 `MODE=agent` 下使用者接手期間，`exec`、`write_file`、`clipboard_set` 會跟輸入工具一樣收到「Taken over by the user」錯誤；`read_file` 和 `clipboard_get` 照常可用。這三個工具執行時，頂端列和 dock 會把它們當成 agent 最後一個動作，顯示「Ran a command」、「Wrote notes.txt」或「Set the clipboard」，不會顯示指令、檔案內容或文字。
+
+### 搭配 Infistar API 執行外部 Agent
+
+DeskDuet 本身透過 MCP、HTTP 與 CDP 提供桌面與瀏覽器操作介面，未內建大型語言模型用戶端。使用 Claude Code、Codex 或其他 OpenAI 相容外部 agent 連接 DeskDuet MCP 時，可將模型端點指向 <a href="https://www.infistar.cc/register?aff=B7D7HUFR&ref_source=link" rel="sponsored nofollow">無限星河AI（Infistar）</a>，以單一 API Key 呼叫 Claude、GPT、Gemini、Grok、DeepSeek 等 200+ 模型（新帳號透過專屬連結註冊即送 ¥5 體驗額度）。
+
+**Claude Code**（設定 `ANTHROPIC_BASE_URL` 時不要加上 `/v1`，並依上方步驟加入 DeskDuet MCP server）：
+
+```shell
+export ANTHROPIC_BASE_URL="https://infistar.ai"   # 中國大陸網路建議改用 https://infistar.cc
+export ANTHROPIC_AUTH_TOKEN="YOUR_INFISTAR_API_KEY"
+claude
+```
+
+**Codex / OpenAI 相容用戶端**（於 `~/.codex/config.toml` 設定含 `/v1` 的 `base_url`）：
+
+```toml
+model = "YOUR_EXACT_MODEL_ID"
+model_provider = "infistar"
+
+[model_providers.infistar]
+name = "Infistar"
+base_url = "https://infistar.ai/v1" # 中國大陸網路建議改用 https://infistar.cc/v1
+env_key = "INFISTAR_API_KEY"
+wire_api = "responses"
+```
+
+```shell
+export INFISTAR_API_KEY="YOUR_INFISTAR_API_KEY"
+codex
+```
+
+完整設定與模型 ID 查詢請見 [Claude Code 接入說明](https://doc.infistar.cc/client-integrations/claude-code)、[Codex 接入說明](https://doc.infistar.cc/client-integrations/codex) 與 [API 總覽](https://doc.infistar.cc/api-overview)（`YOUR_EXACT_MODEL_ID` 請以 `GET /v1/models` 回傳的精確模型 ID 替換）。
 
 ### 瞄準舊畫面的輸入
 

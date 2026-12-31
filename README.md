@@ -6,6 +6,22 @@ English | [繁體中文](README.zh-TW.md)
 
 *A desktop for humans and AI, in harmony.*
 
+---
+
+<a href="https://www.infistar.cc/register?aff=B7D7HUFR&ref_source=link" rel="sponsored nofollow"><img src="screenshots/infistar-bilingual-2x1.png" width="700" alt="DeskDuet × Infistar (无限星河AI)"/></a>
+
+<strong>DeskDuet × <a href="https://www.infistar.cc/register?aff=B7D7HUFR&ref_source=link" rel="sponsored nofollow">Infistar (无限星河AI)</a></strong>｜低至官方 0.1 折 · Claude, GPT, Gemini, Grok, DeepSeek & more — one key, up to 99% off
+
+- 💥 低至官方 0.1 折，省 99% / Up to 99% off (from 0.1x official pricing)
+- ✅ 100% 官方纯血可验真 / Official upstreams, 100% genuine & verifiable
+- ⚡ 上千线路冗余自动切换 / 1,000+ redundant routes with auto failover
+- 🧩 200+ 模型、16 品牌一个 Key / 200+ models from 16 brands under one key
+- 🏆 100+ 顶级开源项目推荐 / Recommended by 100+ top OSS (up to 100k+ stars)
+- 🎯 Run desktop & browser automation agents with one API key across 200+ models / 一个 Key 驱动桌面与浏览器自动化智能体
+- 🎁 DeskDuet 用户专属链接注册直接送 ¥5 / Sign up via <a href="https://www.infistar.cc/register?aff=B7D7HUFR&ref_source=link" rel="sponsored nofollow">Infistar (无限星河AI)</a> for ¥5 free
+
+---
+
 DeskDuet puts an Ubuntu or Debian desktop in a Docker container and opens it in your browser. Look in whenever you like: the Wayland desktops stream video and sound, and you can take the mouse at any moment.
 
 Your AI agent works on the same desktop at the same time, through MCP or an HTTP API: screenshots, mouse, keyboard, and the browser through the DevTools protocol. You see every click it makes.
@@ -276,6 +292,38 @@ MCP also has tools for commands, files and the clipboard, so an agent does not h
 `exec` can do what the desktop's own terminal can do. `AGENT_API=false` turns these tools off with the rest of the agent API.
 
 With `MODE=agent`, while the person has taken over, `exec`, `write_file` and `clipboard_set` get the same "Taken over by the user" error as the input tools; `read_file` and `clipboard_get` keep working. When they run, the bar and the dock show them as the agent's last action, "Ran a command", "Wrote notes.txt" or "Set the clipboard", never the command, the content or the text.
+
+### Running external agents with Infistar API
+
+DeskDuet exposes desktop and browser tools over MCP, HTTP, and CDP and does not bundle an LLM client. When driving DeskDuet from an external agent such as Claude Code or Codex, you can point the client to <a href="https://www.infistar.cc/register?aff=B7D7HUFR&ref_source=link" rel="sponsored nofollow">Infistar (无限星河AI)</a> to access Claude, GPT, Gemini, Grok, DeepSeek and 200+ models with a single API key (new accounts get ¥5 free credit).
+
+**Claude Code** (set `ANTHROPIC_BASE_URL` without `/v1`, then connect DeskDuet's MCP server as shown above):
+
+```shell
+export ANTHROPIC_BASE_URL="https://infistar.ai"   # or https://infistar.cc in mainland China
+export ANTHROPIC_AUTH_TOKEN="YOUR_INFISTAR_API_KEY"
+claude
+```
+
+**Codex / OpenAI-compatible clients** (`~/.codex/config.toml` with `base_url` ending in `/v1`):
+
+```toml
+model = "YOUR_EXACT_MODEL_ID"
+model_provider = "infistar"
+
+[model_providers.infistar]
+name = "Infistar"
+base_url = "https://infistar.ai/v1" # or https://infistar.cc/v1 in mainland China
+env_key = "INFISTAR_API_KEY"
+wire_api = "responses"
+```
+
+```shell
+export INFISTAR_API_KEY="YOUR_INFISTAR_API_KEY"
+codex
+```
+
+See the [Claude Code setup](https://doc.infistar.ai/en/client-integrations/claude-code), [Codex setup](https://doc.infistar.ai/en/client-integrations/codex), and [API overview](https://doc.infistar.ai/en/api-overview) guides for details (replace `YOUR_EXACT_MODEL_ID` with an exact model ID from `GET /v1/models`).
 
 ### Input aimed at an old screen
 
